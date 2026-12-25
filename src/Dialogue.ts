@@ -1,53 +1,64 @@
-import { StyledText } from "bloxd-types";
-import { CustomTextStyling } from "bloxd-types";
+import {
+  CustomTextStyling,
+  StyledText,
+  TextWithDisplayOptions,
+} from "bloxd-types";
+import { Logger } from "./Logger";
 import { UIUnited } from "./UIUnited";
 
 export namespace DialogueFramework {
   export type StoppableResult =
-    | {
-        status: "ok";
-      }
-    | {
-        status: "error";
-        message: string;
-      };
+    | { status: "ok"; next?: Dialogue[] }
+    | { status: "error"; message: string };
+
+  export type TakeBackResult = [0, string] | [1, ""];
+  export interface TakeBackHelper {
+    error(message: string): [0, string];
+    success(): [1, ""];
+  }
+
   export type DoneC<
     isStoppable extends boolean,
-    OdParameters extends any[] = [],
+    OdParameters extends unknown[] = [],
   > = (
     myId: string,
     ...specialParams: OdParameters
   ) =>
     | (isStoppable extends true
-        ? | {
-              status: "error";
-              message: string;
-            }
-          | {
-              status: "ok";
-              next?: Dialogue[];
-            }
-        : Dialogue[])
+        ? StoppableResult | TakeBackResult | Dialogue[] | void
+        : Dialogue[] | void)
     | void;
+
   export interface LifecycleCallbacks<
     DoneC_isStoppable extends boolean,
-    DoneC_OdParameters extends any[] = [],
+    DoneC_OdParameters extends unknown[] = [],
   > {
     onDone?: DoneC<DoneC_isStoppable, DoneC_OdParameters>;
-    onStart?(myId: string): StoppableResult;
+    onStart?(myId: string, helper?: TakeBackHelper): StoppableResult | TakeBackResult | void;
   }
+
   export interface TypewriterCallbacks {
-    onTypewrite(indexProcessedTill: number, currentText: string): void;
+    onTypewrite(
+      indexProcessedTill: number,
+      currentText: string | CustomTextStyling,
+    ): void;
   }
+
   export type MessagePosition =
-    "middleTextLower" | "middleTextTop" | "middleTextUpper" | "dialogue";
+    | "middleTextLower"
+    | "middleTextTop"
+    | "middleTextUpper"
+    | "dialogue";
+
+  type ZText = string | CustomTextStyling | TextWithDisplayOptions;
+
   type ZDialogueBase<
     Type extends string,
     Callbacks extends object,
     ifTypewritten extends object = {},
   > = {
     type: Type;
-    text: string | CustomTextStyling;
+    text: ZText;
     messagePosition?: MessagePosition;
   } & (
     | ({
@@ -59,21 +70,24 @@ export namespace DialogueFramework {
         callbacks: Callbacks;
       }
   );
+
   export type StaticDialogue = ZDialogueBase<
     "static",
     LifecycleCallbacks<false>
   > & {
-    /** Default 2s. If text is typewritten, applies after typewritten + default is .5s. */
+    /** Default 2 ticks. With typewriting, the default is 1 tick after completion. */
     time?: number;
   };
+
   interface ClickToSkip {
     clickToSkip?: boolean;
   }
+
   export type CTEDialogue = ZDialogueBase<
     "click-to-end",
-    LifecycleCallbacks<true>,
-    ClickToSkip
-  >;
+    LifecycleCallbacks<true>
+  > & ClickToSkip;
+
   type Max10<T> =
     | [T]
     | [T, T]
@@ -85,6 +99,7 @@ export namespace DialogueFramework {
     | [T, T, T, T, T, T, T, T]
     | [T, T, T, T, T, T, T, T, T]
     | [T, T, T, T, T, T, T, T, T, T];
+
   export type OptionDialogue = ZDialogueBase<
     "options",
     LifecycleCallbacks<true, [optionIndexChosen: number, optionChosen: string]>,
@@ -92,113 +107,119 @@ export namespace DialogueFramework {
   > & {
     options: Max10<string>;
   };
+
   export type InputDialogue = ZDialogueBase<
     "input",
     LifecycleCallbacks<true, [input: string]>,
     ClickToSkip
   >;
+
   export type Dialogue =
-    StaticDialogue | InputDialogue | CTEDialogue | OptionDialogue;
+    | StaticDialogue
+    | InputDialogue
+    | CTEDialogue
+    | OptionDialogue;
   export type Dialogues = Dialogue[];
+
   interface ZCMState_Errorable {
     hasError?: boolean;
     error?: string;
+    hasBegun?: boolean;
   }
-  interface ZCMState_StaticTypewritten {
+
+  interface ZCMState_StaticTypewritten extends ZCMState_Errorable {
     type: "static";
     isWaitingTime?: boolean;
+    elapsed?: number;
   }
-  interface ZCMState_Input {
+
+  interface ZCMState_Input extends ZCMState_Errorable {
     type: "input";
     currentInput?: string;
   }
-  interface ZCMState_Option {
+
+  interface ZCMState_Option extends ZCMState_Errorable {
     type: "options";
     currentOption?: number;
   }
-  interface ZCMState_ClickToEnd {
+
+  interface ZCMState_ClickToEnd extends ZCMState_Errorable {
     type: "click-to-end";
   }
-  type ZCMState<Type extends Dialogue["type"] = Dialogue["type"]> =
-    // i did this so "static" & "input" can select both and Dialogue["type" ] can select all
-    (Type extends "static"
-      ? ZCMState_StaticTypewritten
-      : {} | Type extends "input"
-        ? ZCMState_Input
-        : {} | Type extends "click-to-end"
-          ? ZCMState_ClickToEnd
-          : {} | Type extends "options"
-            ? ZCMState_Option
-            : {}) &
-      ZCMState_Errorable;
-  type ZDialogue<Type extends Dialogue["type"]> = Type extends "static"
-    ? StaticDialogue
-    : { type: "none" } | Type extends "input"
-      ? InputDialogue
-      : { type: "none" } | Type extends "options"
-        ? OptionDialogue
-        : { type: "none" } | Type extends "click-to-end"
-          ? CTEDialogue
-          : { type: "none" };
-  interface ZDialogueProcessor<
-    Type extends Dialogue["type"] = Dialogue["type"],
-  > {
-    dialogue: ZDialogue<Type>;
-    cmState: ZCMState<Type>;
+
+  type ZCMState<K extends Dialogue["type"] =
+    Dialogue["type"]> = K extends "static"
+    ? ZCMState_StaticTypewritten
+    : K extends "input"
+      ? ZCMState_Input
+      : K extends "options"
+        ? ZCMState_Option
+        : ZCMState_ClickToEnd;
+
+  type ZDialogue<K extends Dialogue["type"]> = Extract<Dialogue, { type: K }>;
+
+  interface ZDialogueProcessor<K extends Dialogue["type"] = Dialogue["type"]> {
+    dialogue: ZDialogue<K>;
+    cmState: ZCMState<K>;
   }
-  interface ZDialoguesProcessor {
-    onEnd?: PlayerCallback;
+
+  export interface ZDialoguesProcessor {
+    onEnd?: (myId: string) => void;
     dialogueProcessors: ZDialogueProcessor[];
   }
+
   interface ZQueue {
     processors: ZDialoguesProcessor[];
   }
+
   export const zQueue: Record<string, ZQueue> = {};
-  /**
-   * Converts normal CustomTextStyling to a Speaker-Name-Compatible CustomTextStyling.
-   */
+
+  const zTakeBackHelper: TakeBackHelper = {
+    error: (message: string): [0, string] => [0, message],
+    success: (): [1, ""] => [1, ""],
+  };
+
   export function convertCTSToSNCCTS(
-    cts: CustomTextStyling | string,
+    cts: ZText,
   ): CustomTextStyling {
-    if (typeof cts === "string") {
-      return [{ str: cts, style: { color: "white" } }];
-    } else {
-      const result: CustomTextStyling = [];
-      for (const a of cts) {
-        if (typeof a === "string") {
-          // 1 case: string
-          result.push({ str: a, style: { color: "white" } });
-        } else if (
-          "str" in a ||
-          "icon" in a ||
-          "entityName" in a ||
-          "action" in a
-        ) {
-          // 4 cases: StyledText, StyledIcon, EntityName, StyledKeyBinding
-          const style = a.style ? { ...a.style } : {};
-          const dupe = { ...a, style };
-          if (!("color" in style) && !("colour" in style))
-            style.color = "white";
-          result.push(dupe);
-        } else {
-          // two cases: TranslatedText, ProgressBar
-          result.push(a);
-        }
-      }
-      return result;
+    const source =
+      typeof cts === "object" && "content" in cts ? cts.content : cts;
+    if (typeof source === "string") {
+      return [{ str: source, style: { color: "white" } }];
     }
+    const result: CustomTextStyling = [];
+    for (const item of source) {
+      if (typeof item === "string") {
+        result.push({ str: item, style: { color: "white" } });
+      } else if ("str" in item || "icon" in item || "entityName" in item || "action" in item) {
+        const style = item.style ? { ...item.style } : {};
+        const dupe = { ...item, style };
+        if (!("color" in style) && !("colour" in style)) {
+          style.color = "white";
+        }
+        result.push(dupe);
+      } else {
+        result.push(item);
+      }
+    }
+    return result;
   }
+
   const zTypewriter_itoSym = {
     STRING: Symbol(),
     STROBJ: Symbol(),
   };
+  void zTypewriter_itoSym;
+
   const zTypeToIcon: Record<Dialogue["type"], string> = {
     "click-to-end": "fa-computer-mouse",
     static: "fa-message-lines",
     options: "fa-bars",
     input: "fa-comment-dots",
   };
-  const zMessagePositionToNamespace: Record<
+  void zTypeToIcon;
+
+  export const zMessagePositionToNamespace: Record<
     MessagePosition,
     UIUnited.ElementArray<UIUnited.CTSElement>
   > = {
@@ -207,174 +228,785 @@ export namespace DialogueFramework {
     middleTextTop: UIUnited.MiddleTextTop,
     middleTextUpper: UIUnited.MiddleTextUpper,
   };
-  function zClearUI(myId: string, dialogue: Dialogue) {
-    zMessagePositionToNamespace[
-      dialogue.messagePosition ?? "middleTextLower"
-    ].remove(myId, "dfDialogue");
-  }
-  const SYM_NKILL = Symbol("Do not kill the dialogue.");
-  type ZEndRecord = {
-    [K in Dialogue["type"]]: (
-      myId: string,
-      dialogue: ZDialogueProcessor<K>,
-    ) => Dialogues | void | typeof SYM_NKILL;
-  };
-  const End: ZEndRecord = {
-    static(myId: string, dialogue) {},
-    "click-to-end"() {},
-    options() {},
-    input() {},
-  };
-  function zSetCurrentError(myId: string, error: string) {
-    const cmState = zQueue[myId].processors[0].dialogueProcessors[0].cmState;
-    cmState.hasError = true;
-    cmState.error = error;
-  }
+
   const SYM_KILL = Symbol("Kill this dialogue.");
-  type ZStartRecord = {
-    [K in Dialogue["type"]]: (
-      myId: string,
-      dialogue: ZDialogueProcessor<K>,
-    ) => ZDialogueProcessor<K> | typeof SYM_KILL;
-  };
-  const Start: ZStartRecord = {
-    static(myId: string, dialogue) {
-      return dialogue;
-    },
-    "click-to-end"(myId, dialogue) {
-      return dialogue;
-    },
-    options(myId, dialogue) {
-      return dialogue;
-    },
-    input(myId, dialogue) {
-      return dialogue;
-    },
-  };
-  function prepareOne<K extends Dialogue["type"]>(
+  const SYM_NKILL = Symbol("Do not kill the dialogue.");
+  const zPlayerInput: Record<string, string> = {};
+  const zSelectedOption: Record<string, number> = {};
+  const zTypewriters: Record<string, Generator<void, void, unknown>> = {};
+  const zTypewriterProgress: Record<string, number> = {};
+
+  function zGetText(text: ZText): string | CustomTextStyling | TextWithDisplayOptions {
+    return typeof text === "object" && "content" in text
+      ? text
+      : text;
+  }
+
+  function zSetMessage(myId: string, dialogue: Dialogue, text: ZText | "") {
+    const position = dialogue.messagePosition ?? "middleTextLower";
+    const namespace = zMessagePositionToNamespace[position];
+    if (text === "") {
+      namespace.remove(myId, "dfDialogue");
+      return;
+    }
+    if (position === "dialogue") {
+      const content =
+        typeof text === "object" && "content" in text ? text.content : text;
+      namespace.set(
+        myId,
+        "dfDialogue",
+        convertCTSToSNCCTS(content) as UIUnited.CTSElement,
+      );
+    } else {
+      namespace.set(myId, "dfDialogue", zGetText(text) as UIUnited.CTSElement);
+    }
+  }
+
+  function zClearUI(myId: string, dialogue: Dialogue) {
+    zSetMessage(myId, dialogue, "");
+  }
+
+  function zCleanButtons(myId: string) {
+    UIUnited.CustomButtons.remove(myId, "ok_im");
+    UIUnited.CustomButtons.remove(myId, "ok_om");
+    for (let i = 0; i < 10; i++) {
+      UIUnited.CustomButtons.remove(myId, String(i));
+    }
+  }
+
+  function zErrorInfo(error: unknown): string {
+    if (error instanceof Error) return error.message;
+    return String(error);
+  }
+
+  function zRunCallback<T>(
+    callback: (() => T) | undefined,
+  ): { ok: true; result: T | undefined } | { ok: false; error: unknown } {
+    if (!callback) return { ok: true, result: undefined };
+    try {
+      return { ok: true, result: callback() };
+    } catch (error) {
+      Logger.error(`[DialogueFramework] Callback error: ${zErrorInfo(error)}`);
+      return { ok: false, error };
+    }
+  }
+
+  function zResultKind(result: unknown):
+    | { kind: "error"; message: string }
+    | { kind: "success"; next: Dialogue[] }
+    | { kind: "none" } {
+    if (Array.isArray(result)) {
+      if (result[0] === 0 && typeof result[1] === "string") {
+        return { kind: "error", message: result[1] };
+      }
+      if (result[0] === 1) return { kind: "success", next: [] };
+      if (typeof result[0] === "object" && result[0] !== null && "type" in result[0]) {
+        return { kind: "success", next: result as unknown as Dialogue[] };
+      }
+    }
+    if (typeof result === "object" && result !== null) {
+      if ("status" in result) {
+        const r = result as StoppableResult;
+        if (r.status === "error") return { kind: "error", message: r.message };
+        return { kind: "success", next: r.next ?? [] };
+      }
+      if ("type" in result) return { kind: "success", next: [result as Dialogue] };
+    }
+    return { kind: "none" };
+  }
+
+  function zPrepareOne<K extends Dialogue["type"]>(
     dialogue: ZDialogue<K>,
   ): ZDialogueProcessor<K> {
-    return {
-      dialogue,
-      //@ts-ignore
-      cmState: {
+    let cmState: ZCMState<K>;
+    if (dialogue.type === "static") {
+      cmState = {
+        hasError: false,
+        error: "",
+        type: "static",
+        isWaitingTime: !dialogue.typewritten,
+        elapsed: 0,
+      } as ZCMState<K>;
+    } else {
+      cmState = {
         hasError: false,
         error: "",
         type: dialogue.type,
-      } as ZCMState<K>,
-    };
+      } as ZCMState<K>;
+    }
+    return { dialogue, cmState };
   }
-  function prepare(dialogues: Dialogues): ZDialogueProcessor[] {
-    //@ts-ignore
-    return dialogues.map(prepareOne);
-  }
-  type ZAnythingRecord = {
-    [K in Dialogue["type"]]: (
-      myId: string,
-      dialogue: ZDialogueProcessor<K>,
-    ) => void;
-  };
-  const UIUpdate: ZAnythingRecord = {
-    "click-to-end"(myId, d) {},
-    input(myId, d) {},
-    options(myId, d) {},
-    static(myId, d) {},
-  };
-  function zUpdateUI(myId: string) {
-    const processors = zQueue[myId].processors;
-    // make sure the clearer clearsUI
-    if (processors.length <= 0) return;
-    // you need no worry here, our clearer automatically removes the whole dialoguesProcessor if this is empty.
-    const diag = processors[0].dialogueProcessors[0];
-    if (diag.dialogue.type !== "none") UIUpdate[diag.dialogue.type](myId, diag);
-  }
-  function zBeginCurrentDialogue(myId: string) {
-    const processors = zQueue[myId].processors;
-    if (processors.length <= 0) return;
 
-    const dialogue = processors[0].dialogueProcessors[0];
+  function zPrepare(dialogues: Dialogues): ZDialogueProcessor[] {
+    return dialogues.map((dialogue) =>
+      zPrepareOne(dialogue as ZDialogue<Dialogue["type"]>),
+    );
+  }
 
+  export function queuem(
+    myId: string,
+    messages: Dialogues,
+    onEnd?: (myId: string) => void,
+  ) {
+    if (!zQueue[myId]) zQueue[myId] = { processors: [] };
+    zQueue[myId].processors.push({
+      onEnd,
+      dialogueProcessors: zPrepare(messages),
+    });
+  }
+
+  export function onPlayerJoin(myId: string) {
+    UIUnited.onPlayerJoin(myId);
+    zQueue[myId] = { processors: [] };
+  }
+
+  export function onPlayerLeave(myId: string) {
+    zCleanButtons(myId);
+    delete zQueue[myId];
+    delete zPlayerInput[myId];
+    delete zSelectedOption[myId];
+    delete zTypewriters[myId];
+    UIUnited.onPlayerLeave(myId);
+  }
+
+  function zSetCurrentError(myId: string, error: string) {
+    const dialogue = zQueue[myId]?.processors[0]?.dialogueProcessors[0];
     if (!dialogue) return;
-
-    if (dialogue.dialogue.type === "none") {
-      zEndCurrentDialogue(myId);
-      return;
-    }
-
-    const res = Start[dialogue.dialogue.type](myId, dialogue);
-
-    if (res === SYM_KILL) {
-      zEndCurrentDialogue(myId);
-      return;
-    }
-
-    zUpdateUI(myId);
+    dialogue.cmState.hasError = true;
+    dialogue.cmState.error = error;
   }
-  function zEndCurrentDialogue(myId: string) {
-    const processors = zQueue[myId].processors;
-    if (processors.length <= 0) return;
-    const diag = processors[0].dialogueProcessors[0];
-    let shouldUnshiftLaterOn = [];
-    if (diag.dialogue.type !== "none") {
-      const res = End[diag.dialogue.type](myId, diag);
 
-      if (res === SYM_NKILL) {
-        return;
-      }
-
-      if (res) {
-        shouldUnshiftLaterOn = prepare(res);
-      }
-
-      zClearUI(myId, diag.dialogue);
+  function zTypewriter(cts: ZText): Generator<void, void, unknown> {
+    const text =
+      typeof cts === "object" && "content" in cts ? cts.content : cts;
+    if (typeof text === "string") {
+      let value = "";
+      return (function* () {
+        for (const char of text) {
+          value += char;
+          yield;
+        }
+      })();
     }
-    processors[0].dialogueProcessors.shift();
-    processors[0].dialogueProcessors.unshift(...shouldUnshiftLaterOn);
-    if (processors[0].dialogueProcessors.length <= 0) {
-      processors[0].onEnd(myId);
-      processors.shift();
-      if(processors.length <= 0) return;
-    }
-    zBeginCurrentDialogue(myId)
-  }
-  function* zTypewriter(cts: CustomTextStyling | string) {
-    if (typeof cts === "string") {
-      // STRING TYPEWRITTER, BASIC.
-      const Ref = {
-        value: "",
-      };
-      for (const char of cts) {
-        Ref.value += char;
-        yield Ref;
-      }
-    } else {
-      // CustomTextStyling processor
-      const Ref = {
-        value: [] as CustomTextStyling,
-      };
-      for (let i = 0; i < cts.length; i++) {
-        const el = cts[i];
-        if (
-          typeof el !== "string" &&
-          (!("str" in el) || typeof el.str !== "string")
-        ) {
-          Ref.value.push(el);
-          yield Ref;
-        } else {
-          const iteratesOver = typeof el === "object" ? (el.str as string) : el;
-          if (iteratesOver.length === 0) continue;
-          Ref.value.push({
-            ...(typeof el === "object" ? el : {}),
-            str: "",
-          } as StyledText);
 
-          const ind = Ref.value.length - 1;
-          for (const char of iteratesOver) {
-            (Ref.value[ind] as StyledText).str += char;
-            yield Ref;
+    const result: CustomTextStyling = [];
+    return (function* () {
+      for (let i = 0; i < text.length; i++) {
+        const item = text[i];
+        if (typeof item === "string") {
+          const segment: StyledText = { str: "" };
+          result.push(segment);
+          for (const char of item) {
+            segment.str += char;
+            yield;
           }
+        } else if ("str" in item && typeof item.str === "string") {
+          const segment: StyledText = { ...item, str: "" };
+          result.push(segment);
+          for (const char of item.str) {
+            segment.str += char;
+            yield;
+          }
+        } else {
+          result.push(item);
+          yield;
         }
       }
+    })();
+  }
+
+  function zGetTypewriterText(myId: string): string | CustomTextStyling {
+    const dialogue =
+      zQueue[myId]?.processors[0]?.dialogueProcessors[0]?.dialogue;
+    if (!dialogue) return "";
+    const text = zGetText(dialogue.text);
+    const source =
+      typeof text === "object" && "content" in text ? text.content : text;
+    const progress = zTypewriterProgress[myId] ?? 0;
+    if (typeof source === "string") {
+      return source.slice(0, progress);
     }
+    let remaining = progress;
+    const result: CustomTextStyling = [];
+    for (const item of source) {
+      if (typeof item === "string") {
+        if (remaining <= 0) continue;
+        result.push(item.slice(0, remaining));
+        remaining -= item.length;
+      } else if ("str" in item && typeof item.str === "string") {
+        if (remaining <= 0) continue;
+        result.push({ ...item, str: item.str.slice(0, remaining) });
+        remaining -= item.str.length;
+      } else {
+        if (remaining >= 0) result.push(item);
+      }
+    }
+    return result;
+  }
+
+  function zTickTypewriter(myId: string) {
+    const effect = zTypewriters[myId];
+    if (!effect) return;
+    const result = effect.next();
+    const dialogue = zQueue[myId]?.processors[0]?.dialogueProcessors[0];
+    if (!dialogue) {
+      delete zTypewriters[myId];
+      delete zTypewriterProgress[myId];
+      return;
+    }
+    if (!result.done) {
+      zTypewriterProgress[myId] = (zTypewriterProgress[myId] ?? 0) + 1;
+      zSetTypewriterPreview(myId, dialogue.dialogue as Dialogue);
+    }
+    if ("callbacks" in dialogue.dialogue && dialogue.dialogue.callbacks &&
+      "onTypewrite" in dialogue.dialogue.callbacks) {
+      const callbacks = dialogue.dialogue.callbacks as LifecycleCallbacks<false> & TypewriterCallbacks;
+      callbacks.onTypewrite(
+        zTypewriterProgress[myId] ?? 0,
+        zGetTypewriterText(myId),
+      );
+    }
+    if (result.done) {
+      delete zTypewriters[myId];
+      delete zTypewriterProgress[myId];
+      if (dialogue.dialogue.type === "static") {
+        const state = dialogue.cmState as ZCMState_StaticTypewritten;
+        state.isWaitingTime = true;
+        state.elapsed = 0;
+      }
+    }
+  }
+
+  function zBeginTypewriter(myId: string, processor: ZDialogueProcessor) {
+    const dialogue = processor.dialogue as Dialogue;
+    zTypewriterProgress[myId] = 0;
+    zTypewriters[myId] = zTypewriter(dialogue.text);
+  }
+
+  function zSetTypewriterPreview(myId: string, dialogue: Dialogue) {
+    const text = zGetText(dialogue.text);
+    const source =
+      typeof text === "object" && "content" in text ? text.content : text;
+    const progress = zTypewriterProgress[myId] ?? 0;
+    let preview: ZText;
+    if (typeof source === "string") {
+      preview = source.slice(0, progress);
+    } else {
+      let remaining = progress;
+      const result: CustomTextStyling = [];
+      for (const item of source) {
+        if (typeof item === "string") {
+          if (remaining <= 0) continue;
+          result.push(item.slice(0, remaining));
+          remaining -= item.length;
+        } else if ("str" in item && typeof item.str === "string") {
+          if (remaining <= 0) continue;
+          result.push({ ...item, str: item.str.slice(0, remaining) });
+          remaining -= item.str.length;
+        } else {
+          if (remaining >= 0) result.push(item);
+        }
+      }
+      preview = result;
+    }
+    if (dialogue.type === "click-to-end") {
+      zSetMessage(myId, dialogue, [
+        ...(typeof preview === "string"
+          ? [{ str: preview }]
+          : [...preview]),
+        { str: "\nClick to continue", style: { color: "gray" } },
+      ] as CustomTextStyling);
+    } else {
+      zSetMessage(myId, dialogue, preview);
+    }
+  }
+
+  function zCreateInputMessage(
+    dialogue: InputDialogue | OptionDialogue,
+    extra: ZText,
+    instructions: string,
+  ): CustomTextStyling {
+    const source =
+      typeof dialogue.text === "object" && "content" in dialogue.text
+        ? dialogue.text.content
+        : dialogue.text;
+    const content =
+      typeof source === "string"
+        ? [{ str: source }]
+        : [...source];
+    const extraContent =
+      typeof extra === "string"
+        ? [{ str: extra }]
+        : "content" in (extra as object)
+          ? typeof (extra as TextWithDisplayOptions).content === "string"
+            ? [{ str: (extra as TextWithDisplayOptions).content as string }]
+            : [...(extra as TextWithDisplayOptions).content as CustomTextStyling]
+          : [...(extra as CustomTextStyling)];
+    return [
+      { str: instructions + "\n", style: { color: "gray" } },
+      ...content,
+      ...extraContent,
+    ];
+  }
+
+  function zInputError(
+    dialogue: InputDialogue | OptionDialogue,
+    extra: string,
+    error: string,
+    instructions: string,
+  ): CustomTextStyling {
+    return zCreateInputMessage(dialogue, [
+      { str: extra },
+      { str: "\n" + error, style: { color: "red" } },
+    ] as CustomTextStyling, instructions);
+  }
+
+  function zStartDialogue(myId: string, processor: ZDialogueProcessor): boolean {
+    const dialogue = processor.dialogue as Dialogue;
+    const callbacks = (dialogue.callbacks ?? {}) as LifecycleCallbacks<boolean>;
+    const ran = zRunCallback(() => callbacks.onStart?.(myId, zTakeBackHelper));
+    if (!ran.ok) return false;
+    if (ran.result !== undefined) {
+      const kind = zResultKind(ran.result);
+      if (kind.kind === "error") return false;
+    }
+    return true;
+  }
+
+  function zBeginCurrentDialogue(myId: string) {
+    const sequence = zQueue[myId]?.processors[0];
+    if (!sequence) return;
+    const processor = sequence.dialogueProcessors[0];
+    if (!processor) {
+      zEndSequence(myId);
+      return;
+    }
+
+    const dialogue = processor.dialogue as Dialogue;
+    if (processor.cmState.hasBegun) return;
+    if (!zStartDialogue(myId, processor)) {
+      zSkipCurrentDialogue(myId);
+      return;
+    }
+    processor.cmState.hasBegun = true;
+
+    if (dialogue.type === "static") {
+      if (dialogue.typewritten) {
+        zBeginTypewriter(myId, processor);
+        zSetTypewriterPreview(myId, dialogue);
+      } else {
+        zSetMessage(myId, dialogue, zGetText(dialogue.text));
+      }
+    } else if (dialogue.type === "click-to-end") {
+      if (dialogue.typewritten) {
+        zBeginTypewriter(myId, processor);
+        zSetMessage(myId, dialogue, [
+          { str: "Click to continue", style: { color: "gray" } },
+        ]);
+      } else {
+        zSetMessage(myId, dialogue, [
+          { str: "Click to continue", style: { color: "gray" } },
+        ]);
+      }
+    } else if (dialogue.type === "input") {
+      delete zPlayerInput[myId];
+      zSetMessage(
+        myId,
+        dialogue,
+        zCreateInputMessage(dialogue, "\nInput: [  ]", "Type your input in chat"),
+      );
+      UIUnited.CustomButtons.set(myId, "ok_im", {
+        id: "ok_im",
+        description: "OK",
+        icon: "play",
+        keycode: "KeyE",
+      });
+    } else if (dialogue.type === "options") {
+      if (dialogue.options.length > 10) {
+        Logger.error("[DialogueFramework] Options cannot exceed 10");
+        zEndCurrentDialogue(myId);
+        return;
+      }
+      delete zSelectedOption[myId];
+      zSetMessage(
+        myId,
+        dialogue,
+        zCreateInputMessage(
+          dialogue,
+          "\nSelected: [  ]",
+          "Press number keys to select options, or click the option",
+        ),
+      );
+      for (let i = 0; i < dialogue.options.length; i++) {
+        UIUnited.CustomButtons.set(myId, String(i), {
+          id: String(i),
+          description: dialogue.options[i],
+          icon: "arrow-left",
+          keycode: `Digit${i}`,
+        });
+      }
+      UIUnited.CustomButtons.set(myId, "ok_om", {
+        id: "ok_om",
+        description: "OK",
+        icon: "play",
+        keycode: "KeyE",
+      });
+    }
+  }
+
+  function zInsertFollowUps(myId: string, followUps: Dialogue[]) {
+    const sequence = zQueue[myId]?.processors[0];
+    if (!sequence) return;
+    sequence.dialogueProcessors.unshift(...zPrepare(followUps));
+  }
+
+  function zEndSequence(myId: string) {
+    const sequence = zQueue[myId]?.processors[0];
+    if (!sequence) return;
+    zRunCallback(() => sequence.onEnd?.(myId));
+    zQueue[myId].processors.shift();
+    zBeginCurrentDialogue(myId);
+  }
+
+  function zSkipCurrentDialogue(myId: string) {
+    const sequence = zQueue[myId]?.processors[0];
+    if (!sequence) return;
+    const processor = sequence.dialogueProcessors[0];
+    if (!processor) return zEndSequence(myId);
+    zClearUI(myId, processor.dialogue as Dialogue);
+    zCleanButtons(myId);
+    delete zTypewriters[myId];
+    delete zTypewriterProgress[myId];
+    sequence.dialogueProcessors.shift();
+    if (sequence.dialogueProcessors.length === 0) {
+      zEndSequence(myId);
+    } else {
+      zBeginCurrentDialogue(myId);
+    }
+  }
+
+  function zEndCurrentDialogue(myId: string) {
+    const sequence = zQueue[myId]?.processors[0];
+    if (!sequence) return;
+    const processor = sequence.dialogueProcessors[0];
+    if (!processor) {
+      zEndSequence(myId);
+      return;
+    }
+    const dialogue = processor.dialogue as Dialogue;
+
+    let followUps: Dialogue[] = [];
+    const callback = (dialogue.callbacks as LifecycleCallbacks<boolean>).onDone;
+    if (dialogue.type === "static" || dialogue.type === "click-to-end") {
+      const ran = zRunCallback(() =>
+        callback ? callback(myId) : undefined,
+      );
+      if (ran.ok) {
+        const kind = zResultKind(ran.result);
+        if (kind.kind === "success") followUps = kind.next;
+      }
+    }
+
+    zClearUI(myId, dialogue);
+    delete zTypewriters[myId];
+    zCleanButtons(myId);
+
+    sequence.dialogueProcessors.shift();
+    if (followUps.length > 0) zInsertFollowUps(myId, followUps);
+
+    if (sequence.dialogueProcessors.length === 0) {
+      zEndSequence(myId);
+      return;
+    }
+    zBeginCurrentDialogue(myId);
+  }
+
+  function zEndInputDialogue(myId: string): boolean {
+    const processor = zQueue[myId]?.processors[0]?.dialogueProcessors[0];
+    if (!processor || processor.dialogue.type !== "input") return false;
+    const dialogue = processor.dialogue;
+    const input = zPlayerInput[myId];
+    if (input === undefined) {
+      zSetCurrentError(myId, "No input given");
+      zSetMessage(
+        myId,
+        dialogue,
+        zInputError(dialogue, "\nInput: [  ]", "No input given", "Type your input in chat"),
+      );
+      return false;
+    }
+    const callback = dialogue.callbacks?.onDone;
+    if (callback) {
+      let followUps: Dialogue[] = [];
+      let ran;
+      if (callback.length >= 3) {
+        ran = zRunCallback(() =>
+          (callback as (...args: unknown[]) => unknown)(
+            myId,
+            zTakeBackHelper,
+            input,
+          ),
+        );
+      } else {
+        ran = zRunCallback(() =>
+          (callback as (...args: unknown[]) => unknown)(myId, input),
+        );
+      }
+      if (!ran.ok) {
+        zSetMessage(
+          myId,
+          dialogue,
+          zInputError(dialogue, `\nInput: [ ${input} ]`, "Internal callback error", "Type your input in chat"),
+        );
+        return false;
+      }
+      const kind = zResultKind(ran.result);
+      if (kind.kind === "error") {
+        zSetMessage(
+          myId,
+          dialogue,
+          zInputError(dialogue, `\nInput: [ ${input} ]`, kind.message, "Type your input in chat"),
+        );
+        return false;
+      }
+      if (kind.kind === "success" && kind.next.length > 0) {
+        followUps = kind.next;
+      }
+      const sequence = zQueue[myId]?.processors[0];
+      zClearUI(myId, dialogue);
+      delete zPlayerInput[myId];
+      zCleanButtons(myId);
+      if (sequence) {
+        sequence.dialogueProcessors.shift();
+        if (followUps.length > 0) zInsertFollowUps(myId, followUps);
+      }
+    } else {
+      const sequence = zQueue[myId]?.processors[0];
+      zClearUI(myId, dialogue);
+      delete zPlayerInput[myId];
+      zCleanButtons(myId);
+      if (sequence) sequence.dialogueProcessors.shift();
+    }
+    if (zQueue[myId]?.processors[0]?.dialogueProcessors.length === 0) {
+      zEndSequence(myId);
+    } else {
+      zBeginCurrentDialogue(myId);
+    }
+    return true;
+  }
+
+  function zEndOptionDialogue(myId: string): boolean {
+    const processor = zQueue[myId]?.processors[0]?.dialogueProcessors[0];
+    if (!processor || processor.dialogue.type !== "options") return false;
+    const dialogue = processor.dialogue;
+    const index = zSelectedOption[myId];
+    if (index === undefined) {
+      zSetMessage(
+        myId,
+        dialogue,
+        zInputError(dialogue, "\nSelected: [  ]", "No input given", "Press number keys to select options, or click the option"),
+      );
+      return false;
+    }
+    const option = dialogue.options[index];
+    if (option === undefined) return false;
+    const callback = dialogue.callbacks?.onDone;
+    if (callback) {
+      let followUps: Dialogue[] = [];
+      let ran;
+      if (callback.length >= 4) {
+        ran = zRunCallback(() =>
+          (callback as (...args: unknown[]) => unknown)(
+            myId,
+            zTakeBackHelper,
+            index,
+            option,
+          ),
+        );
+      } else {
+        ran = zRunCallback(() =>
+          (callback as (...args: unknown[]) => unknown)(myId, index, option),
+        );
+      }
+      if (!ran.ok) {
+        zSetMessage(
+          myId,
+          dialogue,
+          zInputError(dialogue, `\nSelected: [ ${option} ]`, "Internal callback error", "Press number keys to select options, or click the option"),
+        );
+        return false;
+      }
+      const kind = zResultKind(ran.result);
+      if (kind.kind === "error") {
+        zSetMessage(
+          myId,
+          dialogue,
+          zInputError(dialogue, `\nSelected: [ ${option} ]`, kind.message, "Press number keys to select options, or click the option"),
+        );
+        return false;
+      }
+      if (kind.kind === "success" && kind.next.length > 0) {
+        followUps = kind.next;
+      }
+      const sequence = zQueue[myId]?.processors[0];
+      zClearUI(myId, dialogue);
+      delete zSelectedOption[myId];
+      zCleanButtons(myId);
+      if (sequence) {
+        sequence.dialogueProcessors.shift();
+        if (followUps.length > 0) zInsertFollowUps(myId, followUps);
+      }
+    } else {
+      const sequence = zQueue[myId]?.processors[0];
+      zClearUI(myId, dialogue);
+      delete zSelectedOption[myId];
+      zCleanButtons(myId);
+      if (sequence) sequence.dialogueProcessors.shift();
+    }
+    if (zQueue[myId]?.processors[0]?.dialogueProcessors.length === 0) {
+      zEndSequence(myId);
+    } else {
+      zBeginCurrentDialogue(myId);
+    }
+    return true;
+  }
+
+  function zEndClickDialogue(myId: string): boolean {
+    const processor = zQueue[myId]?.processors[0]?.dialogueProcessors[0];
+    if (!processor || processor.dialogue.type !== "click-to-end") return false;
+    const dialogue = processor.dialogue;
+    if (zTypewriters[myId] && dialogue.clickToSkip) {
+      delete zTypewriters[myId];
+      zSetMessage(myId, dialogue, zGetText(dialogue.text));
+      return false;
+    }
+    if (zTypewriters[myId]) return false;
+
+    const callback = dialogue.callbacks?.onDone;
+    let followUps: Dialogue[] = [];
+    if (callback) {
+      let ran;
+      if (callback.length >= 2) {
+        ran = zRunCallback(() =>
+          (callback as (...args: unknown[]) => unknown)(myId, zTakeBackHelper),
+        );
+      } else {
+        ran = zRunCallback(() =>
+          (callback as (...args: unknown[]) => unknown)(myId),
+        );
+      }
+      if (!ran.ok) {
+        zSetMessage(
+          myId,
+          dialogue,
+          [
+            { str: "Internal callback error", style: { color: "red" } },
+            { str: "\nClick to continue", style: { color: "gray" } },
+          ] as CustomTextStyling,
+        );
+        return false;
+      }
+      const kind = zResultKind(ran.result);
+      if (kind.kind === "error") {
+        zSetMessage(
+          myId,
+          dialogue,
+          [
+            { str: kind.message, style: { color: "red" } },
+            { str: "\nClick to continue", style: { color: "gray" } },
+          ] as CustomTextStyling,
+        );
+        return false;
+      }
+      if (kind.kind === "success") followUps = kind.next;
+    }
+
+    zClearUI(myId, dialogue);
+    const sequence = zQueue[myId]?.processors[0];
+    if (sequence) {
+      sequence.dialogueProcessors.shift();
+      if (followUps.length > 0) zInsertFollowUps(myId, followUps);
+    }
+    if (zQueue[myId]?.processors[0]?.dialogueProcessors.length === 0) {
+      zEndSequence(myId);
+    } else {
+      zBeginCurrentDialogue(myId);
+    }
+    return true;
+  }
+
+  export function onPlayerChat(myId: string, message: string): false | void {
+    const processor = zQueue[myId]?.processors[0]?.dialogueProcessors[0];
+    if (!processor || processor.dialogue.type !== "input") return;
+    zPlayerInput[myId] = message;
+    zSetMessage(
+      myId,
+      processor.dialogue,
+      zCreateInputMessage(processor.dialogue, `\nInput: [ ${message} ]`, "Type your input in chat"),
+    );
+    return false;
+  }
+
+  export function onPlayerPressedButton(myId: string, id: string) {
+    const processor = zQueue[myId]?.processors[0]?.dialogueProcessors[0];
+    if (!processor) return;
+    if (id === "ok_im" && processor.dialogue.type === "input") {
+      zEndInputDialogue(myId);
+    } else if (
+      processor.dialogue.type === "options" &&
+      !Number.isNaN(Number(id))
+    ) {
+      const index = Number(id);
+      if (index >= 0 && index < processor.dialogue.options.length) {
+        zSelectedOption[myId] = index;
+        zSetMessage(
+          myId,
+          processor.dialogue,
+          zCreateInputMessage(
+            processor.dialogue,
+            `\nSelected: [ ${processor.dialogue.options[index]} ]`,
+            "Press number keys to select options, or click the option",
+          ),
+        );
+      }
+    } else if (id === "ok_om" && processor.dialogue.type === "options") {
+      zEndOptionDialogue(myId);
+    }
+  }
+
+  export function onPlayerClick(myId: string) {
+    zEndClickDialogue(myId);
+  }
+
+  function zPollQueued(myId: string) {
+    const processor = zQueue[myId]?.processors[0]?.dialogueProcessors[0];
+    if (!processor) return;
+    if (processor.dialogue.type !== "static") return;
+    const state = processor.cmState as ZCMState_StaticTypewritten;
+    if (!state.isWaitingTime) return;
+    state.elapsed = (state.elapsed ?? 0) + 1;
+    const duration = processor.dialogue.time ??
+      (processor.dialogue.typewritten ? 1 : 2);
+    if (state.elapsed >= duration) zEndCurrentDialogue(myId);
+  }
+
+  export function tick() {
+    for (const myId of api.getPlayerIds()) {
+      if (!zQueue[myId]) continue;
+      zPollQueued(myId);
+      zTickTypewriter(myId);
+      zBeginCurrentDialogue(myId);
+    }
+    UIUnited.tick();
+  }
+
+  export const zTypewriter_legacy = zTypewriter;
+  export const zTypewriter_itoSym_legacy = zTypewriter_itoSym;
+  export const zTypeToIcon_legacy = zTypeToIcon;
+  export function zBeginCurrentDialogueAlias(myId: string) {
+    zBeginCurrentDialogue(myId);
+  }
+  export function zEndCurrentDialogueAlias(myId: string) {
+    zEndCurrentDialogue(myId);
   }
 }

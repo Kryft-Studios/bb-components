@@ -6,6 +6,7 @@ import { HeaderChip } from "bloxd-types";
 import { CustomButtonType } from "bloxd-types";
 import { InbuiltEffectInfo } from "bloxd-types";
 import { _TypeOf } from "bloxd-types";
+import { TextWithDisplayOptions } from "bloxd-types";
 
 export namespace UIUnited {
   const eas = new Set<string>();
@@ -180,7 +181,7 @@ export namespace UIUnited {
       return this.zData[myId][this.zIdMap[myId][id]];
     }
   }
- export type CTSElement = CustomTextStyling[number] | string | CustomTextStyling | string[]
+ export type CTSElement = CustomTextStyling[number] | string | CustomTextStyling | string[] | TextWithDisplayOptions
   function zNormaliseElement(myId: string, els: CTSElement): CustomTextStyling {
       if (typeof els === "string") {
         return [els];
@@ -193,13 +194,19 @@ export namespace UIUnited {
           }
           result.pop()
           return result;
+        } else if ("content" in els) {
+          return typeof els.content === "string" ? [els.content] : els.content;
         } else {
           return [els]
         }
       }
     }
-  function zCTSJoiner(setter: (myId: string, text: CustomTextStyling) => void, seperator = "\n") {
+  function zCTSJoiner(setter: (myId: string, text: CustomTextStyling | TextWithDisplayOptions) => void, seperator = "\n") {
     return function (myId: string, els: CTSElement[]) {
+      if (els.length === 1 && typeof els[0] === "object" && !Array.isArray(els[0]) && "content" in els[0]) {
+        setter(myId, els[0]);
+        return;
+      }
       const result = els.flatMap(a=> [...zNormaliseElement(myId, a), seperator])
       result.pop()
       setter(myId, result);
@@ -207,33 +214,36 @@ export namespace UIUnited {
   }
   export const MiddleTextUpper = new ElementArray<
     CTSElement
-  >(zCTSJoiner(function(myId: string, cts: CustomTextStyling | string){
+  >(zCTSJoiner(function(myId: string, cts: CustomTextStyling | string | TextWithDisplayOptions){
     api.setClientOption(myId, "middleTextUpper", cts)
   }), "MiddleTextUpper");
   export const MiddleTextLower = new ElementArray<
     CTSElement
-  >(zCTSJoiner(function(myId: string, cts: CustomTextStyling | string){
+  >(zCTSJoiner(function(myId: string, cts: CustomTextStyling | string | TextWithDisplayOptions){
     api.setClientOption(myId, "middleTextLower", cts)
   }), "MiddleTextLower");
   export const MiddleTextTop = new ElementArray<
     CTSElement
-  >(zCTSJoiner(function(myId: string, cts: CustomTextStyling | string){
+  >(zCTSJoiner(function(myId: string, cts: CustomTextStyling | string | TextWithDisplayOptions){
     api.setClientOption(myId, "middleTextTop", cts)
   }), "MiddleTextTop");
   export const CrosshairText = new ElementArray<
     CTSElement
-  >(zCTSJoiner(function(myId: string, cts: CustomTextStyling | string){
-    api.setClientOption(myId, "crosshairText", cts)
+  >(zCTSJoiner(function(myId: string, cts: CustomTextStyling | string | TextWithDisplayOptions){
+    const content = typeof cts === "object" && "content" in cts ? cts.content : cts;
+    api.setClientOption(myId, "crosshairText", content)
   }), "CrosshairText");
   export const RightInfoText = new ElementArray<
     CTSElement
-  >(zCTSJoiner(function(myId: string, cts: CustomTextStyling | string){
-    api.setClientOption(myId, "RightInfoText", cts)
+  >(zCTSJoiner(function(myId: string, cts: CustomTextStyling | string | TextWithDisplayOptions){
+    const content = typeof cts === "object" && "content" in cts ? cts.content : cts;
+    api.setClientOption(myId, "RightInfoText", content)
   }), "RightInfoText");
   export const DialogueText = new ElementArray<
     CTSElement
-  >(zCTSJoiner(function(myId: string, cts: CustomTextStyling | string){
-    if(cts.length<=0){ api.setClientOption(myId, "dialogue", null); return }
+  >(zCTSJoiner(function(myId: string, cts: CustomTextStyling | string | TextWithDisplayOptions){
+    if(typeof cts !== "string" && "content" in cts) cts = cts.content;
+    if(typeof cts !== "string" && cts.length<=0){ api.setClientOption(myId, "dialogue", null); return }
     api.setClientOption(myId, "dialogue", {speakerName: cts, line: ""})
   }), "DialogueText");
   export const HeaderChips = new ElementArray<HeaderChip>(function (myId, els) {
