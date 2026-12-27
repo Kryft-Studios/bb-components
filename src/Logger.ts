@@ -68,6 +68,10 @@ export namespace Logger {
     broadcast(BloxdColors.yellowUiText, ...args);
   }
 
+  export function errorToString(e: unknown){
+    return typeof e !== "object" ? e+ "" : "stack" in e ? e.stack as string : e + ""
+  }
+
   export function configurate(cfg: Configuration) {
     if (!nundef(cfg.messageLogs)) {
       config.messageLogs = cfg.messageLogs;
