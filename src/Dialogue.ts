@@ -350,7 +350,7 @@ export namespace DialogueFramework {
     );
   }
 
-  export function queuem(
+  export function conversation(
     myId: string,
     messages: Dialogues,
     onEnd?: (myId: string) => void,
