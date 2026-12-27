@@ -1,34 +1,233 @@
+
 import { Logger } from "./Logger";
 
 export namespace BWF {
-  export type Work = (hooks: { wasSameTick: boolean }) => Generator;
-  export interface InternalState {
-    gen: Generator;
-    hook: { wasSameTick: boolean };
+  export const NEXT_TICK = Symbol("BWF.NEXT_TICK");
+
+  export interface GlobalStateHook {
+    tick: number;
+    wasSameTick: boolean;
   }
-  export const yieldFns: InternalState[] = [];
-  export function registerWork(work: Work) {
-    const hook = { wasSameTick: false };
+
+  export interface LocalStateHook {
+    isHurrying: boolean;
+    runsThisTick: number;
+  }
+
+  export type WorkYield = typeof NEXT_TICK | void;
+
+  export type WorkerGenerator = Generator<
+    WorkYield,
+    void,
+    void
+  >;
+
+  export type Work = (
+    globalStateHook: GlobalStateHook,
+    localStateHook: LocalStateHook,
+  ) => WorkerGenerator;
+
+  interface Worker {
+    generator: WorkerGenerator;
+    local: LocalStateHook;
+    lastRunTick: number;
+  }
+
+  const workers = new Map<string, Worker>();
+
+  let tickNumber = 0;
+  let nextId = 0;
+  let isTicking = false;
+
+  const globalStateHook: GlobalStateHook = {
+    tick: 0,
+    wasSameTick: false,
+  };
+
+  function removeIfCurrent(id: string, worker: Worker) {
+    if (workers.get(id) !== worker) return false;
+
+    workers.delete(id);
+    return true;
+  }
+
+  function resume(
+    id: string,
+    worker: Worker,
+    hurrying: boolean,
+  ): IteratorResult<WorkYield, void> | undefined {
+    if (workers.get(id) !== worker) return;
+
+    const wasSameTick = worker.lastRunTick === tickNumber;
+
+    globalStateHook.tick = tickNumber;
+    globalStateHook.wasSameTick = wasSameTick;
+
+    worker.local.isHurrying = hurrying;
+    worker.local.runsThisTick = wasSameTick
+      ? worker.local.runsThisTick + 1
+      : 1;
+
+    worker.lastRunTick = tickNumber;
+
     try {
-      yieldFns.push({ gen: work(hook), hook });
-    } catch (error) {
-      Logger.error("[BWF.REGISTER.FAIL]", error instanceof Error ? error.stack ?? error.message : error);
+      const result = worker.generator.next();
+
+      if (result.done) {
+        removeIfCurrent(id, worker);
+      }
+
+      return result;
+    } catch (e) {
+      removeIfCurrent(id, worker);
+
+      Logger.error(
+        "[BWF.FENCEDFAIL]: Worker removed after an error:",
+        Logger.errorToString(e),
+      );
+
+      return;
     }
   }
-  export function tick() {
-    let sameTick = false;
-    while (!api.isNearInterrupt()&&yieldFns.length>0) {
-      for (let i = yieldFns.length - 1; i >= 0 && !api.isNearInterrupt(); i--) {
-        const yf = yieldFns[i];
-        yf.hook.wasSameTick = sameTick;
-        try {
-          if (yf.gen.next().done) yieldFns.splice(i, 1);
-        } catch (e) {
-          Logger.error("[BWF.FENCEDFAIL]:", Logger.errorToString(e), "\n Worker was removed.");
-          yieldFns.splice(i, 1)
-        }
-      }
-      sameTick = true;
+
+  export function assign(work: Work, id?: string): string {
+    const workerId = id ?? (nextId++).toString(36);
+
+    if (workers.has(workerId)) {
+      throw new Error(`[BWF.DUPLICATEID]: ${workerId}`);
     }
+
+    const local: LocalStateHook = {
+      isHurrying: false,
+      runsThisTick: 0,
+    };
+
+    const generator = work(globalStateHook, local);
+
+    workers.set(workerId, {
+      generator,
+      local,
+      lastRunTick: -1,
+    });
+
+    return workerId;
+  }
+
+  export function remove(id: string): boolean {
+    if (!workers.delete(id)) {
+      Logger.error("[BWF.UNKNOWNID]: Attempted to remove:", id);
+      return false;
+    }
+
+    return true;
+  }
+
+  export function has(id: string): boolean {
+    return workers.has(id);
+  }
+
+  export function tick() {
+    if (isTicking) {
+      Logger.error("[BWF.REENTRANT]: Attempted to run tick recursively.");
+      return;
+    }
+
+    isTicking = true;
+    tickNumber++;
+
+    const snapshot = [...workers.entries()];
+    const deferred = new Set<Worker>();
+
+    try {
+      while (!api.isNearInterrupt()) {
+        let didRun = false;
+
+        for (const [id, worker] of snapshot) {
+          if (api.isNearInterrupt()) break;
+          if (deferred.has(worker)) continue;
+          if (workers.get(id) !== worker) continue;
+
+          didRun = true;
+
+          const result = resume(id, worker, false);
+
+          if (!result) continue;
+
+          if (result.value === NEXT_TICK) {
+            deferred.add(worker);
+          }
+        }
+
+        if (!didRun) break;
+      }
+    } finally {
+      isTicking = false;
+      globalStateHook.wasSameTick = false;
+    }
+  }
+
+  export type HurryResult =
+    | "completed"
+    | "budget-exhausted"
+    | "step-limit"
+    | "not-found"
+    | "scheduler-busy";
+
+  export function hurry(
+    id: string,
+    maxSteps: number = 1000,
+  ): HurryResult {
+    if (isTicking) return "scheduler-busy";
+
+    const worker = workers.get(id);
+
+    if (!worker) return "not-found";
+
+    worker.local.isHurrying = true;
+
+    for (let i = 0; i < maxSteps; i++) {
+      if (api.isNearInterrupt()) {
+        worker.local.isHurrying = false;
+        return "budget-exhausted";
+      }
+
+      const result = resume(id, worker, true);
+
+      if (!result) {
+        return "completed";
+      }
+
+      if (result.done) {
+        return "completed";
+      }
+
+      if (workers.get(id) !== worker) {
+        return "completed";
+      }
+    }
+
+    worker.local.isHurrying = false;
+    return "step-limit";
+  }
+
+  export function hurryAll(
+    maxStepsPerWorker: number = 1000,
+  ): Map<string, HurryResult> {
+    if (isTicking) return new Map();
+
+    const snapshot = [...workers.keys()];
+    const results = new Map<string, HurryResult>();
+
+    for (const id of snapshot) {
+      if (api.isNearInterrupt()) break;
+
+      results.set(id, hurry(id, maxStepsPerWorker));
+    }
+
+    return results;
+  }
+
+  export function getWorkerCount(): number {
+    return workers.size;
   }
 }
