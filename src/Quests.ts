@@ -1,0 +1,743 @@
+import { CustomTextStyling } from "bloxd-types";
+import { UserCallbacks } from "bloxd-types";
+import { Logger } from "./Logger";
+import { PlayerId } from "bloxd-types";
+import SeqIDs from "seq-ids";
+import { UIUnited } from "./UIUnited";
+import { BWF } from "./BWF";
+import mitt from "mitt";
+import { ShopItem } from "bloxd-types";
+export namespace QuestFramework {
+  export class Quest {
+    constructor(public configuration: QuestHandler.QuestConfiguration) {}
+    heartbeatIds: Record<PlayerId, { callbackName: string; id: string }[]> = {};
+    assignHeartbeats(myId: string) {
+      const collected: QuestHandler.zHeartbeatCallbacksRegistry = {};
+      const killer = {};
+      const state = {};
+      this.configuration.callbacks.heartbeat.heartbeats.forEach((a) => {
+        collected[a.callbackName] ??= new Map();
+        collected[a.callbackName].set(QuestHandler.ID.new() as string, {
+          myId,
+          killer,
+          state,
+          checklist: this.checklist[myId],
+          //@ts-ignore
+          callback: a.callback,
+          after: (myId, state, checklist, killer) => {
+            if (
+              killer.shouldKill &&
+              !this.configuration.callbacks.heartbeat.manuallyCompleted
+            ) {
+              this.killQuest(myId, "completed");
+            }
+          },
+        });
+      });
+      if (this.configuration.checklist) {
+        for (const [checklistItemName, checklistItem] of Object.entries(
+          this.configuration.checklist,
+        )) {
+          for (const heartbeat of checklistItem.heartbeats) {
+            collected[heartbeat.callbackName] ??= new Map();
+            collected[heartbeat.callbackName].set(
+              QuestHandler.ID.new() as string,
+              {
+                myId,
+                killer,
+                state,
+                checklist: this.checklist[myId],
+                //@ts-ignore
+                callback: heartbeat.callback,
+                after: (myId, state, checklist, killer) => {
+                  if (checklist[checklistItemName]) {
+                    this.makeUI(myId, true);
+                  }
+                },
+              },
+            );
+          }
+        }
+      }
+      const entrs = Object.entries(collected);
+      this.heartbeatIds[myId] = entrs.flatMap((a) =>
+        [...a[1].keys()].map((b) => ({
+          callbackName: a[0],
+          id: b,
+        })),
+      );
+      for (const entry of entrs) {
+        const reg = QuestHandler.zHeartbeatCallbacksRegistry[entry[0]];
+        if (!reg) {
+          Logger.error("Tried to register a callback that isnt configurated.");
+          continue;
+        }
+        for (const a of entry[1].entries()) {
+          reg.set(a[0], a[1]);
+        }
+      }
+    }
+    /** Not responsible for zActiveQuest */
+    assign(myId: string) {
+      const completeable = !!(
+        this.configuration.callbacks.heartbeat.prechecker &&
+        this.configuration.callbacks.heartbeat.prechecker(myId)
+      );
+      if (
+        completeable &&
+        !this.configuration.callbacks.heartbeat.manuallyCompleted
+      ) {
+        QuestHandler.events.emit("killQuest", {
+          myId,
+          quest: this,
+          reason: "prechecked",
+        });
+        return;
+      }
+      QuestHandler.events.emit("startQuest", {
+        myId,
+        quest: this,
+      });
+      const self = this;
+      this.heartbeatIds[myId] = [];
+      this.completeable[myId] = completeable;
+      this.checklist[myId] = Object.fromEntries(
+        Object.keys(this.configuration.checklist ?? {}).map((a) => [a, false]),
+      );
+      this.makeUI(myId);
+      BWF.assign(function* (global, local) {
+        if (self.configuration.callbacks.begin) {
+          try {
+            const fn = self.configuration.callbacks.begin(myId);
+            yield;
+            let done = false;
+            while (!done) {
+              if (!api.playerIsInGame(myId)) return; // mf left bruh + this was probably handled by onPlayerLeave
+              done = fn.next().done;
+              yield;
+            }
+          } catch (e) {
+            Logger.error(
+              "QuestHandler.assign: While assigning quest",
+              self.configuration.name ?? self.QuestID,
+              "for",
+              myId,
+              "(" + api.getEntityName(myId) + ")",
+              "a error hit. So, continued anyway.",
+            );
+          }
+        }
+        self.assignHeartbeats(myId);
+      });
+    }
+    QuestID: string = QuestHandler.ID.new() as string;
+    lastUIUpdateCache: Record<PlayerId, [boolean, boolean, boolean[]]> = {};
+    completeable: Record<PlayerId, boolean> = {};
+    checklist: Record<PlayerId, QuestHandler.QuestChecklistState> = {};
+    clearUI(myId: string) {
+      QuestHandler.events.emit("uiUpdated", {
+        myId,
+        quest: this,
+        type: "clear",
+      });
+    }
+    killQuest(
+      myId: string,
+      reason: Exclude<
+        QuestHandler.ZEvents["killQuest"]["reason"],
+        "prechecked"
+      >,
+      iAmNotOPL: boolean = true,
+      requestsNoEnd: boolean = false,
+    ) {
+      this.removeHeartbeats(myId);
+      if (iAmNotOPL) {
+        this.clearUI(myId);
+        if (!requestsNoEnd && this.configuration.callbacks.end) {
+          const self = this;
+          BWF.assign(function* (global, local) {
+            const yielder = self.configuration.callbacks.end(myId);
+            yield;
+            try {
+              let done = yielder.next().done;
+
+              while (!done) {
+                yield;
+                done = yielder.next().done;
+              }
+            } catch (e) {
+              Logger.error(
+                "QuestHandler.killQuest: While ending quest",
+                self.configuration.name ?? self.QuestID,
+                "for",
+                myId,
+                "(" + api.getEntityName(myId) + ")",
+                ", hit a error:",
+                Logger.errorToString(e),
+              );
+            }
+          });
+        }
+      }
+      if (QuestHandler.zActiveQuest[myId] === this)
+        delete QuestHandler.zActiveQuest[myId];
+      QuestHandler.events.emit("killQuest", {
+        myId,
+        quest: this,
+        reason,
+      });
+      delete this.lastUIUpdateCache[myId];
+      delete this.completeable[myId];
+      delete this.heartbeatIds[myId];
+    }
+    makeUI(myId: string, active: boolean = false) {
+      QuestHandler.events.emit("uiUpdated", {
+        myId,
+        quest: this,
+        type: "normal",
+        active,
+      });
+    }
+    removeHeartbeats(myId: string) {
+      if (this.heartbeatIds[myId])
+        for (const heartbeatId of this.heartbeatIds[myId]) {
+          QuestHandler.zHeartbeatCallbacksRegistry[
+            heartbeatId.callbackName
+          ]?.delete(heartbeatId.id);
+        }
+    }
+    onLeave(myId: string) {
+      if (this.configuration.callbacks.playerLeaves) {
+        QuestHandler.Fenced(this.configuration.callbacks.playerLeaves, myId);
+      }
+      this.killQuest(myId, "manually-killed-requests-no-end", false);
+    }
+  }
+
+  export namespace QuestHandler {
+    export type ZEvents = {
+      killQuest: {
+        myId: string;
+        quest: Quest;
+        reason:
+          | "prechecked"
+          | "manually-killed"
+          | "manually-killed-requests-no-end"
+          | "completed";
+      };
+      uiUpdated: {
+        myId: string;
+        quest: Quest;
+      } & (
+        | {
+            type: "clear";
+          }
+        | { type: "normal"; active: boolean }
+      );
+      startQuest: {
+        myId: string;
+        quest: Quest;
+      };
+    };
+    export const events = mitt<ZEvents>();
+    export let SHOP_CATEGORY_KEY = "Quests";
+    export let QUEST_HEADER: CustomTextStyling = [
+      { str: "Quests", style: { color: "yellow", fontSize: "18px" } },
+    ];
+    export let CHECKLIST_HEADER: CustomTextStyling = [
+      { str: "Checklist", style: { fontWeight: "bold" } },
+    ];
+    export const ID = new SeqIDs(36);
+    export const zActiveQuest: Record<PlayerId, Quest | undefined> = {};
+    export function onPlayerLeave(myId: string) {
+      if (zActiveQuest[myId]) zActiveQuest[myId].onLeave(myId);
+    }
+    export const HEARTBEAT_KILL = Symbol("Kill the heartbeat");
+    export type zHeartbeatCallbacksRegistry = {
+      [K in UserCallbacks]?: Map<
+        string,
+        {
+          callback: HeartbeatCallback<K>;
+          state: HeartbeatState;
+          killer: Killer;
+          checklist: QuestChecklistState;
+          myId: string;
+          before?: HeartbeatCallback<K, typeof HEARTBEAT_KILL>;
+          after?: HeartbeatCallback<K, typeof HEARTBEAT_KILL>;
+        }
+      >;
+    };
+    /** Registry for heartbeat callbacks' hearbeats. Note: this does not handle killer. */
+    export const zHeartbeatCallbacksRegistry: zHeartbeatCallbacksRegistry = {};
+    /** Registry for heartbeat callback handlers. run all these callback  */
+    export const HeartbeatCallbackHandlers: {
+      [K in UserCallbacks]?: (
+        ...parameters: Parameters<(typeof globalThis)[K]>
+      ) => void;
+    } = {};
+    export interface InitializationConfiguration {
+      heartbeatCallbacks: UserCallbacks[];
+      shopCategoryKey?: string;
+      questsHeader?: CustomTextStyling;
+      checklistHeader?: CustomTextStyling;
+    }
+    export function Fenced<Fn extends Function>(
+      callback: Fn,
+      ...args: Fn extends (...args: any[]) => any ? Parameters<Fn> : []
+    ): (Fn extends (...args: any[]) => any ? ReturnType<Fn> : void) | void {
+      try {
+        let returnVal = callback(...args);
+        return returnVal;
+      } catch (e) {
+        Logger.error(
+          "[QuestHandler.Fenced.FENCEDFAIL]: ",
+          Logger.errorToString(e),
+        );
+        return;
+      }
+    }
+    export function configurate(configuration: InitializationConfiguration) {
+      if (configuration.shopCategoryKey)
+        SHOP_CATEGORY_KEY = configuration.shopCategoryKey;
+      api.configureShopCategory(SHOP_CATEGORY_KEY, {
+        description: "This category displays your quests",
+      });
+      if (configuration.questsHeader) {
+        QUEST_HEADER = configuration.questsHeader;
+      }
+      if (configuration.checklistHeader) {
+        CHECKLIST_HEADER = configuration.checklistHeader;
+      }
+      for (const callback of configuration.heartbeatCallbacks) {
+        zHeartbeatCallbacksRegistry[callback] = new Map();
+        HeartbeatCallbackHandlers[callback] = (
+          ...args: Parameters<(typeof globalThis)[UserCallbacks]>
+        ) => {
+          for (const [heartbeatName, heartbeat] of zHeartbeatCallbacksRegistry[
+            callback
+          ].entries()) {
+            if (heartbeat.before) {
+              const res = Fenced(
+                heartbeat.before,
+                //@ts-ignore
+                heartbeat.myId,
+                heartbeat.state,
+                heartbeat.killer,
+                heartbeat.checklist,
+                ...args,
+              );
+              if (res === HEARTBEAT_KILL) {
+                zHeartbeatCallbacksRegistry[callback].delete(heartbeatName);
+                continue;
+              }
+            }
+            Fenced(
+              heartbeat.callback, //@ts-ignore
+              heartbeat.myId,
+              heartbeat.state,
+              heartbeat.checklist,
+              heartbeat.killer,
+              ...args,
+            );
+            if (heartbeat.after) {
+              const res = Fenced(
+                heartbeat.after,
+                //@ts-ignore
+                heartbeat.myId,
+                heartbeat.state,
+                heartbeat.checklist,
+                heartbeat.killer,
+                ...args,
+              );
+              if (res === HEARTBEAT_KILL) {
+                zHeartbeatCallbacksRegistry[callback].delete(heartbeatName);
+                continue;
+              }
+            }
+          }
+        };
+      }
+    }
+    export type QuestChecklistState = Readonly<Record<string, boolean>>;
+    export type HeartbeatState = Record<string, unknown>;
+    export interface Killer {
+      shouldKill?: boolean;
+    }
+    export type HeartbeatCallback<
+      K extends UserCallbacks,
+      ReturnValMod = void,
+    > = (
+      myId: string,
+      state: HeartbeatState,
+      checklist: QuestChecklistState,
+      killer: Killer,
+      ...parameters: Parameters<(typeof globalThis)[K]>
+    ) => void | ReturnValMod;
+    export type Heartbeat = {
+      [K in UserCallbacks]: {
+        /** You must later run this callback in HeartbeatCallbackHandlers */
+        callbackName: K;
+        callback: HeartbeatCallback<K>;
+      };
+    }[UserCallbacks];
+    export interface QuestChecklistItem {
+      icon?: string;
+      smallDescription?: string | CustomTextStyling;
+      heartbeats: Heartbeat[];
+    }
+    export type QuestChecklist = Record<string, QuestChecklistItem>;
+    export interface QuestConfiguration {
+      icon?: string;
+      name?: string;
+      description?: string | CustomTextStyling;
+      checklist?: QuestChecklist;
+      callbacks: Callbacks;
+      noManualRemove?: boolean;
+      // autoSavedInDb?: boolean; // default true // not impl this for now.
+    }
+    export interface Callbacks {
+      begin?(myId: string): Generator;
+      heartbeat: {
+        manuallyCompleted?: boolean;
+        prechecker?(myId: string): boolean;
+        heartbeats: Heartbeat[];
+      };
+      end?(myId: string): Generator;
+      playerLeaves?(myId: string): void;
+    }
+  }
+  export namespace QuestRegistry {
+    const map = new Map<string, Quest>();
+    const reverseMap = new Map<Quest, string>();
+    export function register(id: string, q: Quest) {
+      const oldQuest = map.get(id);
+
+      if (oldQuest) {
+        Logger.warn('QuestRegistry.register: Redefinition of quest "', id, '"');
+        reverseMap.delete(oldQuest);
+      }
+
+      const oldId = reverseMap.get(q);
+
+      if (oldId) {
+        map.delete(oldId);
+      }
+
+      map.set(id, q);
+      reverseMap.set(q, id);
+    }
+    export function get$quest(id: string): void | Quest {
+      if (!map.has(id)) {
+        Logger.warn('QuestRegistry.get$quest: unknown quest "', id, '"');
+        return;
+      }
+      return map.get(id);
+    }
+    export function get$id(q: Quest): void | string {
+      if (!reverseMap.has(q)) {
+        Logger.warn('QuestRegistry.get$id: unknown quest "', q, '"');
+        return;
+      }
+      return reverseMap.get(q);
+    }
+    export function has$id(q: string) {
+      return map.has(q);
+    }
+
+    export function has$quest(q: Quest) {
+      return reverseMap.has(q);
+    }
+  }
+
+  export namespace QuestUI {
+    const defaultConfig: typeof config = {
+      shopCategoryKey: "Quests",
+      uiUnitedRITId: "quest_information",
+      onBoughtMessage: {
+        ifCompleteable: "You completed this quest!",
+        ifTracking: "You are now tracking this QuestHandler.",
+      },
+      questHeader: ["Quests"],
+      checklistHeader: ["Checklist"],
+      icons: {
+        ifChecklistItemComplete: "fa-check",
+        ifChecklistItemIncomplete: "fa-square-dashed",
+      },
+      removerDescription: "Removes a quest",
+    };
+    export type Config = {
+      shopCategoryKey?: string;
+      onBoughtMessage?: {
+        ifCompleteable?: string;
+        ifTracking?: string;
+      };
+      questHeader?: CustomTextStyling;
+      checklistHeader?: CustomTextStyling;
+      uiUnitedRITId?: string;
+      icons?: {
+        ifChecklistItemComplete?: string;
+        ifChecklistItemIncomplete?: string;
+      };
+      removerDescription?: string;
+    };
+    let config!: Required<Config> & {
+      icons: Required<Config["icons"]>;
+      onBoughtMessage: Required<Config["onBoughtMessage"]>;
+    };
+    export function clearUI(info: { myId: string; quest: Quest }) {
+      api.createShopItemForPlayer(
+        info.myId,
+        config.shopCategoryKey,
+        `Quest_${info.quest.QuestID}`,
+        { image: "Dirt", hidden: true },
+      );
+      UIUnited.RightInfoText.set(info.myId, config.uiUnitedRITId, []);
+    }
+    export function updateUI(info: {
+      myId: string;
+      quest: Quest;
+      active: boolean;
+    }) {
+      const chklistVals = Object.values(info.quest.checklist[info.myId]);
+      if (
+        info.quest.lastUIUpdateCache[info.myId] &&
+        info.quest.completeable[info.myId] ===
+          info.quest.lastUIUpdateCache[info.myId][0] &&
+        info.active === info.quest.lastUIUpdateCache[info.myId][1] &&
+        info.quest.lastUIUpdateCache[info.myId][2].every(
+          (a, i) => chklistVals[i] === a,
+        )
+      )
+        return;
+      info.quest.lastUIUpdateCache[info.myId] = [
+        info.quest.completeable[info.myId],
+        info.active,
+        chklistVals,
+      ];
+      const completable = info.quest.completeable[info.myId];
+      api.createShopItemForPlayer(
+        info.myId,
+        config.shopCategoryKey,
+        `Quest_${info.quest.QuestID}`,
+        {
+          image: info.quest.configuration.icon,
+          ...(!info.active
+            ? {
+                buyButtonText: completable ? "Complete" : "Track",
+                onBoughtMessage: completable
+                  ? config.onBoughtMessage.ifCompleteable
+                  : config.onBoughtMessage.ifTracking,
+              }
+            : {}),
+          canBuy: !info.active,
+          customTitle: info.quest.configuration.name,
+          description: info.quest.configuration.description,
+          redDot: completable,
+          isSelected: info.active,
+          ...(!info.active ? { sortPriority: 1 } : {}),
+        },
+      );
+      if (info.active) {
+        UIUnited.RightInfoText.set(info.myId, config.uiUnitedRITId, [
+          ...config.questHeader,
+          "\n",
+          ...(info.quest.configuration.icon
+            ? [{ icon: info.quest.configuration.icon }]
+            : []),
+          ...(info.quest.configuration.name
+            ? [{ str: info.quest.configuration.name }, "\n"]
+            : []),
+          ...(info.quest.configuration.description
+            ? typeof info.quest.configuration.description === "string"
+              ? [info.quest.configuration.description]
+              : info.quest.configuration.description
+            : []),
+          ...(info.quest.configuration.checklist
+            ? [
+                ...config.checklistHeader,
+                "\n",
+                ...Object.entries(info.quest.configuration.checklist).flatMap(
+                  (a) => [
+                    {
+                      icon: info.quest.checklist[info.myId][a[0]]
+                        ? config.icons.ifChecklistItemComplete
+                        : config.icons.ifChecklistItemIncomplete,
+                    },
+                    " ",
+                    ...(a[1].icon ? [{ icon: a[1].icon }] : []),
+                    "\n",
+                    ...(a[1].smallDescription
+                      ? typeof a[1].smallDescription === "string"
+                        ? [a[1].smallDescription]
+                        : a[1].smallDescription
+                      : []),
+                    "\n",
+                  ],
+                ),
+              ]
+            : []),
+        ]);
+      }
+    }
+    export function initialize(confi: Config = {}) {
+      config = {
+        ...defaultConfig,
+        ...confi,
+        ...(confi.onBoughtMessage
+          ? {
+              onBoughtMessage: {
+                ...defaultConfig.onBoughtMessage,
+                ...confi.onBoughtMessage,
+              },
+            }
+          : { onBoughtMessage: defaultConfig.onBoughtMessage }),
+        ...(confi.icons
+          ? { icons: { ...defaultConfig.icons, ...confi.icons } }
+          : { icons: defaultConfig.icons }),
+      };
+
+      QuestHandler.events.on("uiUpdated", (info) => {
+        if (info.type === "clear") {
+          clearUI(info);
+        } else {
+          updateUI(info);
+        }
+      });
+    }
+    export function updateRemoverShopUI(myId: string) {
+      api.createShopItemForPlayer(myId, config.shopCategoryKey, `Remover`, {
+        image: "fa-x",
+        imageColour: "red",
+        description: config.removerDescription,
+        sortPriority: 100,
+        userInput: {
+          type: "dropdown",
+          shouldResetSelectionOnOptionsChange: true,
+          dropdownOptions: [...QuestBackpack.zQuests[myId]]
+            .map((a) => {
+              const quest = QuestRegistry.get$quest(a);
+              if (!quest) return;
+              if (quest.configuration.noManualRemove) return;
+              return a;
+            })
+            .filter(Boolean),
+        },
+      });
+    }
+    export function onPlayerJoin(myId: string) {
+      updateRemoverShopUI(myId);
+    }
+    export function onPlayerBoughtShopItem(
+      myId: string,
+      cat: string,
+      key: string,
+      item: ShopItem,
+      userInput: string,
+    ) {
+      if (cat === config.shopCategoryKey) {
+        if (key === "Remover") {
+          // remove
+          QuestBackpack.complete(
+            myId,
+            userInput,
+            "manually-killed-requests-no-end",
+          );
+          return;
+        } else {
+          if (item.buyButtonText === "Complete")
+            QuestBackpack.complete(myId, userInput);
+          else QuestBackpack.focusQuest(myId, userInput);
+        }
+      }
+    }
+  }
+  export namespace QuestBackpack {
+    export const zQuests: Record<PlayerId, Set<string>> = {};
+    export function assign(myId: string, quest: string) {
+      if (zQuests[myId].has(quest)) return;
+      if (!QuestRegistry.has$id(quest)) {
+        Logger.error(
+          "QuestBackpack.assign: Attempted assigning a quest that doesn't exist: \"",
+          quest,
+          '" for player',
+          api.getEntityName(myId),
+        );
+        return;
+      }
+      zQuests[myId].add(quest);
+      attemptFocusQuest(myId);
+    }
+    export function focusQuest(myId: string, id: string) {
+      if (!zQuests[myId].has(id)) {
+        Logger.warn(
+          'QuestBackpack.focusQuest: Attempted to focus quest "',
+          id,
+          '" Which',
+          api.getEntityName(myId),
+          "doesn't have",
+        );
+        return;
+      }
+      if (QuestHandler.zActiveQuest[myId]) {
+        QuestHandler.zActiveQuest[myId].killQuest(
+          myId,
+          "manually-killed-requests-no-end",
+          true,
+          true,
+        );
+      }
+      QuestHandler.zActiveQuest[myId] = QuestRegistry.get$quest(id) as Quest;
+      QuestHandler.zActiveQuest[myId].assign(myId);
+    }
+    export function attemptFocusQuest(myId: string) {
+      if (!QuestHandler.zActiveQuest[myId] && zQuests[myId].size > 0) {
+        focusQuest(myId, zQuests[myId].entries().next().value);
+      }
+    }
+    export function initialize() {
+      QuestHandler.events.on("killQuest", (info) => {
+        const myId = info.myId;
+        if (info.reason !== "completed") return;
+        if (!QuestHandler.zActiveQuest[myId]) return;
+        if (info.quest === QuestHandler.zActiveQuest[myId]) {
+          const id = QuestRegistry.get$id(QuestHandler.zActiveQuest[myId]);
+          if (!id) return;
+          if (!zQuests[myId].has(id)) return;
+          zQuests[myId].delete(id);
+          attemptFocusQuest(myId);
+        }
+      });
+    }
+    export function onPlayerJoin(myId: string) {
+      zQuests[myId] = new Set();
+    }
+    export function onPlayerLeave(myId: string) {
+      delete zQuests[myId];
+    }
+    export function complete(
+      myId: string,
+      quest: string,
+      result: Exclude<
+        QuestHandler.ZEvents["killQuest"]["reason"],
+        "prechecked"
+      > = "completed",
+    ) {
+      if (!zQuests[myId].has(quest)) {
+        Logger.warn(
+          'QuestBackpack.complete: Attempted completing quest: "',
+          quest,
+          '", which the player does not have. (' +
+            api.getEntityName(myId) +
+            ")",
+        );
+        return;
+      }
+      zQuests[myId].delete(quest);
+      if (QuestRegistry.get$quest(quest) === QuestHandler.zActiveQuest[myId]) {
+        QuestHandler.zActiveQuest[myId].killQuest(myId, result);
+        delete QuestHandler.zActiveQuest[myId];
+      }
+      attemptFocusQuest(myId);
+    }
+  }
+}
