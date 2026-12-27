@@ -376,7 +376,6 @@ export namespace DialogueFramework {
     delete zPlayerInput[myId];
     delete zSelectedOption[myId];
     delete zTypewriters[myId];
-    UIUnited.onPlayerLeave(myId);
   }
 
   function zSetCurrentError(myId: string, error: string) {
@@ -1045,7 +1044,6 @@ export namespace DialogueFramework {
       zTickTypewriter(myId);
       zBeginCurrentDialogue(myId);
     }
-    UIUnited.tick();
   }
 
   export const zTypewriter_legacy = zTypewriter;
