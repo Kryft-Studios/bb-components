@@ -188,12 +188,7 @@ export namespace UIUnited {
       } else {
         // IS AN OBJ
         if (Array.isArray(els)) {
-          const result: CustomTextStyling = [];
-          for (const a of els) {
-            result.push(a, " ")
-          }
-          result.pop()
-          return result;
+          return els;
         } else if ("content" in els) {
           return typeof els.content === "string" ? [els.content] : els.content;
         } else {
