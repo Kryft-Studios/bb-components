@@ -42,7 +42,7 @@ export namespace Logger {
   }
 
   function broadcast(colour: string, ...args: any[]) {
-    api.broadcastMessage(args.join(""), { colour });
+    api.broadcastMessage(args.join(" "), { colour });
   }
 
   export function log(...args: any[]) {
