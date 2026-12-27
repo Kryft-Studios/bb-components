@@ -1,8 +1,8 @@
 export namespace Codec {
+  export const bit6_charset$component_string =
+    "abcdefghijklmnopqrstuvwxyz ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890_";
   export const bit6_charset = new Map(
-    "abcdefghijklmnopqrstuvwxyz ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890_"
-      .split("")
-      .map((a, i) => [a, i]),
+    bit6_charset$component_string.split("").map((a, i) => [a, i]),
   );
   export enum LENGTH_ENUM {
     DYNAMIC = 0,
