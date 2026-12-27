@@ -1,9 +1,13 @@
-
 export namespace Codec {
+  export const bit6_charset = new Map(
+    "abcdefghijklmnopqrstuvwxyz ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890_"
+      .split("")
+      .map((a, i) => [a, i]),
+  );
   export enum LENGTH_ENUM {
     DYNAMIC = 0,
     FIXED = 1,
-    RANGED = 2
+    RANGED = 2,
   }
 
   export type LengthConfig =
@@ -82,13 +86,11 @@ export namespace Codec {
     }
 
     writeString(str: string): void {
-      for (let i = 0; i < str.length; i++)
-        this.write(str.charCodeAt(i), 16);
+      for (let i = 0; i < str.length; i++) this.write(str.charCodeAt(i), 16);
     }
 
     finish(): string {
-      if (this.used)
-        this.out += String.fromCharCode(this.curr);
+      if (this.used) this.out += String.fromCharCode(this.curr);
 
       return this.out;
     }
@@ -99,8 +101,7 @@ export namespace Codec {
     private str: string;
 
     constructor(str: string) {
-      if (typeof str !== "string")
-        throw new Error("Expected encoded string");
+      if (typeof str !== "string") throw new Error("Expected encoded string");
 
       this.str = str;
     }
@@ -154,8 +155,7 @@ export namespace Codec {
     assertPadding(): void {
       const remaining = this.remainingBits;
 
-      if (remaining > 15)
-        throw new Error("Unexpected trailing encoded data");
+      if (remaining > 15) throw new Error("Unexpected trailing encoded data");
 
       if (remaining && this.read(remaining) !== 0)
         throw new Error("Corrupted padding bits");
@@ -176,19 +176,17 @@ export namespace Codec {
     }
 
     getMinBitsSupportingInt(n: number): number {
-      if (!Number.isSafeInteger(n))
-        throw new Error("Expected integer");
+      if (!Number.isSafeInteger(n)) throw new Error("Expected integer");
 
       let b = 1;
 
-      while (n < -(2 ** (b - 1)) || n >= 2 ** (b - 1))
-        b++;
+      while (n < -(2 ** (b - 1)) || n >= 2 ** (b - 1)) b++;
 
       return b;
     }
 
     interpretLengthCfg(
-      length: LengthConfig = { type: LENGTH_ENUM.DYNAMIC }
+      length: LengthConfig = { type: LENGTH_ENUM.DYNAMIC },
     ): InterpretLengthConfig {
       if (length.type === LENGTH_ENUM.DYNAMIC)
         return { type: LENGTH_ENUM.DYNAMIC };
@@ -200,7 +198,7 @@ export namespace Codec {
         return {
           type: LENGTH_ENUM.FIXED,
           length: length.length,
-          lengthBits: length.length
+          lengthBits: length.length,
         };
       }
 
@@ -219,7 +217,7 @@ export namespace Codec {
         return {
           type: LENGTH_ENUM.RANGED,
           range,
-          rangeBits: this.getMinBitsSupportingUint(range[1] - range[0])
+          rangeBits: this.getMinBitsSupportingUint(range[1] - range[0]),
         };
       }
 
@@ -236,10 +234,11 @@ export namespace Codec {
         writer.write(value, 32);
       } else if (c.type === LENGTH_ENUM.FIXED) {
         if (value !== c.length)
-          throw new Error("Fixed length mismatch: expected " + c.length + ", got " + value);
+          throw new Error(
+            "Fixed length mismatch: expected " + c.length + ", got " + value,
+          );
       } else {
-        if (c.range[0] < 0)
-          throw new Error("Length ranges cannot be negative");
+        if (c.range[0] < 0) throw new Error("Length ranges cannot be negative");
 
         if (value < c.range[0] || value > c.range[1])
           throw new Error("Length outside configured range");
@@ -251,23 +250,22 @@ export namespace Codec {
     readLength(reader: BitReader, cfg?: LengthConfig): number {
       const c = this.interpretLengthCfg(cfg);
 
-      if (c.type === LENGTH_ENUM.DYNAMIC)
-        return reader.read(32);
+      if (c.type === LENGTH_ENUM.DYNAMIC) return reader.read(32);
 
-      if (c.type === LENGTH_ENUM.FIXED)
-        return c.length;
+      if (c.type === LENGTH_ENUM.FIXED) return c.length;
 
-      if (c.range[0] < 0)
-        throw new Error("Length ranges cannot be negative");
+      if (c.range[0] < 0) throw new Error("Length ranges cannot be negative");
 
       return reader.read(c.rangeBits) + c.range[0];
     }
 
     getNumberWidth(c: InterpretLengthConfig): number {
       const width =
-        c.type === LENGTH_ENUM.DYNAMIC ? 32 :
-        c.type === LENGTH_ENUM.FIXED ? c.lengthBits :
-        c.rangeBits;
+        c.type === LENGTH_ENUM.DYNAMIC
+          ? 32
+          : c.type === LENGTH_ENUM.FIXED
+            ? c.lengthBits
+            : c.rangeBits;
 
       if (width > 32 || (c.type !== LENGTH_ENUM.RANGED && width < 1))
         throw new Error("Invalid integer bit width");
@@ -295,8 +293,7 @@ export namespace Codec {
         if (value < min || value > max)
           throw new Error("Signed integer overflow");
 
-        if (value < 0)
-          v += 2 ** width;
+        if (value < 0) v += 2 ** width;
       } else {
         if (value < 0 || value >= 2 ** width)
           throw new Error("Unsigned integer overflow");
@@ -310,18 +307,15 @@ export namespace Codec {
       const width = this.getNumberWidth(c);
       let v = reader.read(width);
 
-      if (c.type === LENGTH_ENUM.RANGED)
-        return v + c.range[0];
+      if (c.type === LENGTH_ENUM.RANGED) return v + c.range[0];
 
-      if (cfg.signed && v >= 2 ** (width - 1))
-        v -= 2 ** width;
+      if (cfg.signed && v >= 2 ** (width - 1)) v -= 2 ** width;
 
       return v;
     }
 
     getCharsetInfo(charset: Map<string, number>) {
-      if (!(charset instanceof Map))
-        throw new Error("Charset must be a Map");
+      if (!(charset instanceof Map)) throw new Error("Charset must be a Map");
 
       const reverse = new Map<number, string>();
 
@@ -332,15 +326,14 @@ export namespace Codec {
         if (!Number.isSafeInteger(index) || index < 0 || index >= charset.size)
           throw new Error("Invalid charset index");
 
-        if (reverse.has(index))
-          throw new Error("Duplicate charset index");
+        if (reverse.has(index)) throw new Error("Duplicate charset index");
 
         reverse.set(index, char);
       }
 
       return {
         reverse,
-        width: this.getMinBitsSupportingUint(charset.size - 1)
+        width: this.getMinBitsSupportingUint(charset.size - 1),
       };
     }
 
@@ -354,8 +347,7 @@ export namespace Codec {
           break;
 
         case "string": {
-          if (typeof value !== "string")
-            throw new Error("Expected string");
+          if (typeof value !== "string") throw new Error("Expected string");
 
           const length = value.length;
           this.writeLength(writer, length, cfg.length);
@@ -379,8 +371,7 @@ export namespace Codec {
         }
 
         case "array": {
-          if (!Array.isArray(value))
-            throw new Error("Expected array");
+          if (!Array.isArray(value)) throw new Error("Expected array");
 
           this.writeLength(writer, value.length, cfg.length);
 
@@ -417,7 +408,9 @@ export namespace Codec {
         }
 
         default:
-          throw new Error("Unknown encoding type: " + (cfg as { type: string }).type);
+          throw new Error(
+            "Unknown encoding type: " + (cfg as { type: string }).type,
+          );
       }
     }
 
@@ -432,8 +425,7 @@ export namespace Codec {
         case "string": {
           const length = this.readLength(reader, cfg.length);
 
-          if (!cfg.charset)
-            return reader.readString(length);
+          if (!cfg.charset) return reader.readString(length);
 
           const { reverse, width } = this.getCharsetInfo(cfg.charset);
           let out = "";
@@ -441,8 +433,7 @@ export namespace Codec {
           for (let i = 0; i < length; i++) {
             const char = reverse.get(reader.read(width));
 
-            if (char === undefined)
-              throw new Error("Invalid charset index");
+            if (char === undefined) throw new Error("Invalid charset index");
 
             out += char;
           }
@@ -477,7 +468,7 @@ export namespace Codec {
               value: this.decodeValue(reader, cfg.properties[key]),
               writable: true,
               enumerable: true,
-              configurable: true
+              configurable: true,
             });
           }
 
@@ -485,7 +476,9 @@ export namespace Codec {
         }
 
         default:
-          throw new Error("Unknown encoding type: " + (cfg as { type: string }).type);
+          throw new Error(
+            "Unknown encoding type: " + (cfg as { type: string }).type,
+          );
       }
     }
 
@@ -505,4 +498,4 @@ export namespace Codec {
 
   export const framework = new CodecFramework();
 }
-export const CodecFramework = Codec.framework
+export const CodecFramework = Codec.framework;
