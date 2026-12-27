@@ -7,6 +7,16 @@ settings:
 importers:
 
   .:
+    dependencies:
+      mitt:
+        specifier: ^3.0.1
+        version: 3.0.1
+      nanoid:
+        specifier: ^6.0.2
+        version: 6.0.2
+      seq-ids:
+        specifier: ^1.0.1
+        version: 1.0.1
     devDependencies:
       bloxd-types:
         specifier: ^0.1.3
@@ -146,6 +156,17 @@ packages:
   bloxd-types@0.1.3:
     resolution: {integrity: sha512-ezZda1YHHH+RwS1/UxEveQ4DN0SxeHNTIeDUpcpuPI9LjmF5C+hIJbeJ72gmzBfeuLacXY2wdtDqLkvkhWDQUA==}
 
+  mitt@3.0.1:
+    resolution: {integrity: sha512-vKivATfr97l2/QBCYAkXYDbrIWPM2IIKEl7YPhjCvKlG3kE2gm+uBo6nEXK3M5/Ffh/FLpKExzOQ3JJoJGFKBw==}
+
+  nanoid@6.0.2:
+    resolution: {integrity: sha512-hIvVOb9Qr1p/9CNNLOe0OlWvgx/ziTsVwKN/GDSsuArN2K0wDiafP3s0SWmsm7o2BdnyS8Z9Z64NFBUbn6ziBg==}
+    engines: {node: ^22 || ^24 || >=26}
+    hasBin: true
+
+  seq-ids@1.0.1:
+    resolution: {integrity: sha512-zMoCeZ70DVIuB/9p5gwPm56jNsy0kN+BXDho+AhC7d4DJpSbMpIstxepv3f/W0mHnviEIWAYxo5bvL/sqZvSjA==}
+
   typescript@7.1.2:
     resolution: {integrity: sha512-cdQgy9zeZD9/O33DgeCRmRCC2Krndfwy28I/iE3smiIe94nXIxVHOHTWDa/uVFOXVjsUlc6IWAgtn7cGAVIEog==}
     engines: {node: '>=16.20.0'}
@@ -217,6 +238,12 @@ snapshots:
     optional: true
 
   bloxd-types@0.1.3: {}
+
+  mitt@3.0.1: {}
+
+  nanoid@6.0.2: {}
+
+  seq-ids@1.0.1: {}
 
   typescript@7.1.2:
     optionalDependencies:
