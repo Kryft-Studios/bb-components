@@ -8,8 +8,7 @@ import { UIUnited } from "./UIUnited";
 
 export namespace DialogueFramework {
   export type StoppableResult =
-    | { status: "ok"; next?: Dialogue[] }
-    | { status: "error"; message: string };
+    { status: "ok"; next?: Dialogue[] } | { status: "error"; message: string };
 
   export type TakeBackResult = [0, string] | [1, ""];
   export interface TakeBackHelper {
@@ -34,7 +33,10 @@ export namespace DialogueFramework {
     DoneC_OdParameters extends unknown[] = [],
   > {
     onDone?: DoneC<DoneC_isStoppable, DoneC_OdParameters>;
-    onStart?(myId: string, helper?: TakeBackHelper): StoppableResult | TakeBackResult | void;
+    onStart?(
+      myId: string,
+      helper?: TakeBackHelper,
+    ): StoppableResult | TakeBackResult | void;
   }
 
   export interface TypewriterCallbacks {
@@ -45,10 +47,7 @@ export namespace DialogueFramework {
   }
 
   export type MessagePosition =
-    | "middleTextLower"
-    | "middleTextTop"
-    | "middleTextUpper"
-    | "dialogue";
+    "middleTextLower" | "middleTextTop" | "middleTextUpper" | "dialogue";
 
   type ZText = string | CustomTextStyling | TextWithDisplayOptions;
 
@@ -86,7 +85,8 @@ export namespace DialogueFramework {
   export type CTEDialogue = ZDialogueBase<
     "click-to-end",
     LifecycleCallbacks<true>
-  > & ClickToSkip;
+  > &
+    ClickToSkip;
 
   type Max10<T> =
     | [T]
@@ -115,10 +115,7 @@ export namespace DialogueFramework {
   >;
 
   export type Dialogue =
-    | StaticDialogue
-    | InputDialogue
-    | CTEDialogue
-    | OptionDialogue;
+    StaticDialogue | InputDialogue | CTEDialogue | OptionDialogue;
   export type Dialogues = Dialogue[];
 
   interface ZCMState_Errorable {
@@ -147,14 +144,14 @@ export namespace DialogueFramework {
     type: "click-to-end";
   }
 
-  type ZCMState<K extends Dialogue["type"] =
-    Dialogue["type"]> = K extends "static"
-    ? ZCMState_StaticTypewritten
-    : K extends "input"
-      ? ZCMState_Input
-      : K extends "options"
-        ? ZCMState_Option
-        : ZCMState_ClickToEnd;
+  type ZCMState<K extends Dialogue["type"] = Dialogue["type"]> =
+    K extends "static"
+      ? ZCMState_StaticTypewritten
+      : K extends "input"
+        ? ZCMState_Input
+        : K extends "options"
+          ? ZCMState_Option
+          : ZCMState_ClickToEnd;
 
   type ZDialogue<K extends Dialogue["type"]> = Extract<Dialogue, { type: K }>;
 
@@ -179,9 +176,7 @@ export namespace DialogueFramework {
     success: (): [1, ""] => [1, ""],
   };
 
-  export function convertCTSToSNCCTS(
-    cts: ZText,
-  ): CustomTextStyling {
+  export function convertCTSToSNCCTS(cts: ZText): CustomTextStyling {
     const source =
       typeof cts === "object" && "content" in cts ? cts.content : cts;
     if (typeof source === "string") {
@@ -191,7 +186,12 @@ export namespace DialogueFramework {
     for (const item of source) {
       if (typeof item === "string") {
         result.push({ str: item, style: { color: "white" } });
-      } else if ("str" in item || "icon" in item || "entityName" in item || "action" in item) {
+      } else if (
+        "str" in item ||
+        "icon" in item ||
+        "entityName" in item ||
+        "action" in item
+      ) {
         const style = item.style ? { ...item.style } : {};
         const dupe = { ...item, style };
         if (!("color" in style) && !("colour" in style)) {
@@ -236,10 +236,10 @@ export namespace DialogueFramework {
   const zTypewriters: Record<string, Generator<void, void, unknown>> = {};
   const zTypewriterProgress: Record<string, number> = {};
 
-  function zGetText(text: ZText): string | CustomTextStyling | TextWithDisplayOptions {
-    return typeof text === "object" && "content" in text
-      ? text
-      : text;
+  function zGetText(
+    text: ZText,
+  ): string | CustomTextStyling | TextWithDisplayOptions {
+    return typeof text === "object" && "content" in text ? text : text;
   }
 
   function zSetMessage(myId: string, dialogue: Dialogue, text: ZText | "") {
@@ -291,7 +291,9 @@ export namespace DialogueFramework {
     }
   }
 
-  function zResultKind(result: unknown):
+  function zResultKind(
+    result: unknown,
+  ):
     | { kind: "error"; message: string }
     | { kind: "success"; next: Dialogue[] }
     | { kind: "none" } {
@@ -300,7 +302,11 @@ export namespace DialogueFramework {
         return { kind: "error", message: result[1] };
       }
       if (result[0] === 1) return { kind: "success", next: [] };
-      if (typeof result[0] === "object" && result[0] !== null && "type" in result[0]) {
+      if (
+        typeof result[0] === "object" &&
+        result[0] !== null &&
+        "type" in result[0]
+      ) {
         return { kind: "success", next: result as unknown as Dialogue[] };
       }
     }
@@ -310,7 +316,8 @@ export namespace DialogueFramework {
         if (r.status === "error") return { kind: "error", message: r.message };
         return { kind: "success", next: r.next ?? [] };
       }
-      if ("type" in result) return { kind: "success", next: [result as Dialogue] };
+      if ("type" in result)
+        return { kind: "success", next: [result as Dialogue] };
     }
     return { kind: "none" };
   }
@@ -355,10 +362,13 @@ export namespace DialogueFramework {
     });
   }
 
-  export function onPlayerJoin(myId: string) {
-    UIUnited.onPlayerJoin(myId);
-    zQueue[myId] = { processors: [] };
-  }
+  export const onPlayerJoin: DependedCallback<typeof globalThis["onPlayerJoin"]> = {
+    dependencies: [UIUnited.onPlayerJoin],
+    callback(myId: string) {
+      UIUnited.onPlayerJoin(myId);
+      zQueue[myId] = { processors: [] };
+    },
+  };
 
   export function onPlayerLeave(myId: string) {
     zCleanButtons(myId);
@@ -458,9 +468,13 @@ export namespace DialogueFramework {
       zTypewriterProgress[myId] = (zTypewriterProgress[myId] ?? 0) + 1;
       zSetTypewriterPreview(myId, dialogue.dialogue as Dialogue);
     }
-    if ("callbacks" in dialogue.dialogue && dialogue.dialogue.callbacks &&
-      "onTypewrite" in dialogue.dialogue.callbacks) {
-      const callbacks = dialogue.dialogue.callbacks as LifecycleCallbacks<false> & TypewriterCallbacks;
+    if (
+      "callbacks" in dialogue.dialogue &&
+      dialogue.dialogue.callbacks &&
+      "onTypewrite" in dialogue.dialogue.callbacks
+    ) {
+      const callbacks = dialogue.dialogue
+        .callbacks as LifecycleCallbacks<false> & TypewriterCallbacks;
       callbacks.onTypewrite(
         zTypewriterProgress[myId] ?? 0,
         zGetTypewriterText(myId),
@@ -511,9 +525,7 @@ export namespace DialogueFramework {
     }
     if (dialogue.type === "click-to-end") {
       zSetMessage(myId, dialogue, [
-        ...(typeof preview === "string"
-          ? [{ str: preview }]
-          : [...preview]),
+        ...(typeof preview === "string" ? [{ str: preview }] : [...preview]),
         { str: "\nClick to continue", style: { color: "gray" } },
       ] as CustomTextStyling);
     } else {
@@ -531,16 +543,17 @@ export namespace DialogueFramework {
         ? dialogue.text.content
         : dialogue.text;
     const content =
-      typeof source === "string"
-        ? [{ str: source }]
-        : [...source];
+      typeof source === "string" ? [{ str: source }] : [...source];
     const extraContent =
       typeof extra === "string"
         ? [{ str: extra }]
         : "content" in (extra as object)
           ? typeof (extra as TextWithDisplayOptions).content === "string"
             ? [{ str: (extra as TextWithDisplayOptions).content as string }]
-            : [...(extra as TextWithDisplayOptions).content as CustomTextStyling]
+            : [
+                ...((extra as TextWithDisplayOptions)
+                  .content as CustomTextStyling),
+              ]
           : [...(extra as CustomTextStyling)];
     return [
       { str: instructions + "\n", style: { color: "gray" } },
@@ -555,13 +568,20 @@ export namespace DialogueFramework {
     error: string,
     instructions: string,
   ): CustomTextStyling {
-    return zCreateInputMessage(dialogue, [
-      { str: extra },
-      { str: "\n" + error, style: { color: "red" } },
-    ] as CustomTextStyling, instructions);
+    return zCreateInputMessage(
+      dialogue,
+      [
+        { str: extra },
+        { str: "\n" + error, style: { color: "red" } },
+      ] as CustomTextStyling,
+      instructions,
+    );
   }
 
-  function zStartDialogue(myId: string, processor: ZDialogueProcessor): boolean {
+  function zStartDialogue(
+    myId: string,
+    processor: ZDialogueProcessor,
+  ): boolean {
     const dialogue = processor.dialogue as Dialogue;
     const callbacks = (dialogue.callbacks ?? {}) as LifecycleCallbacks<boolean>;
     const ran = zRunCallback(() => callbacks.onStart?.(myId, zTakeBackHelper));
@@ -613,7 +633,11 @@ export namespace DialogueFramework {
       zSetMessage(
         myId,
         dialogue,
-        zCreateInputMessage(dialogue, "\nInput: [  ]", "Type your input in chat"),
+        zCreateInputMessage(
+          dialogue,
+          "\nInput: [  ]",
+          "Type your input in chat",
+        ),
       );
       UIUnited.CustomButtons.set(myId, "ok_im", {
         id: "ok_im",
@@ -698,9 +722,7 @@ export namespace DialogueFramework {
     let followUps: Dialogue[] = [];
     const callback = (dialogue.callbacks as LifecycleCallbacks<boolean>).onDone;
     if (dialogue.type === "static" || dialogue.type === "click-to-end") {
-      const ran = zRunCallback(() =>
-        callback ? callback(myId) : undefined,
-      );
+      const ran = zRunCallback(() => (callback ? callback(myId) : undefined));
       if (ran.ok) {
         const kind = zResultKind(ran.result);
         if (kind.kind === "success") followUps = kind.next;
@@ -731,7 +753,12 @@ export namespace DialogueFramework {
       zSetMessage(
         myId,
         dialogue,
-        zInputError(dialogue, "\nInput: [  ]", "No input given", "Type your input in chat"),
+        zInputError(
+          dialogue,
+          "\nInput: [  ]",
+          "No input given",
+          "Type your input in chat",
+        ),
       );
       return false;
     }
@@ -756,7 +783,12 @@ export namespace DialogueFramework {
         zSetMessage(
           myId,
           dialogue,
-          zInputError(dialogue, `\nInput: [ ${input} ]`, "Internal callback error", "Type your input in chat"),
+          zInputError(
+            dialogue,
+            `\nInput: [ ${input} ]`,
+            "Internal callback error",
+            "Type your input in chat",
+          ),
         );
         return false;
       }
@@ -765,7 +797,12 @@ export namespace DialogueFramework {
         zSetMessage(
           myId,
           dialogue,
-          zInputError(dialogue, `\nInput: [ ${input} ]`, kind.message, "Type your input in chat"),
+          zInputError(
+            dialogue,
+            `\nInput: [ ${input} ]`,
+            kind.message,
+            "Type your input in chat",
+          ),
         );
         return false;
       }
@@ -804,7 +841,12 @@ export namespace DialogueFramework {
       zSetMessage(
         myId,
         dialogue,
-        zInputError(dialogue, "\nSelected: [  ]", "No input given", "Press number keys to select options, or click the option"),
+        zInputError(
+          dialogue,
+          "\nSelected: [  ]",
+          "No input given",
+          "Press number keys to select options, or click the option",
+        ),
       );
       return false;
     }
@@ -832,7 +874,12 @@ export namespace DialogueFramework {
         zSetMessage(
           myId,
           dialogue,
-          zInputError(dialogue, `\nSelected: [ ${option} ]`, "Internal callback error", "Press number keys to select options, or click the option"),
+          zInputError(
+            dialogue,
+            `\nSelected: [ ${option} ]`,
+            "Internal callback error",
+            "Press number keys to select options, or click the option",
+          ),
         );
         return false;
       }
@@ -841,7 +888,12 @@ export namespace DialogueFramework {
         zSetMessage(
           myId,
           dialogue,
-          zInputError(dialogue, `\nSelected: [ ${option} ]`, kind.message, "Press number keys to select options, or click the option"),
+          zInputError(
+            dialogue,
+            `\nSelected: [ ${option} ]`,
+            kind.message,
+            "Press number keys to select options, or click the option",
+          ),
         );
         return false;
       }
@@ -896,26 +948,18 @@ export namespace DialogueFramework {
         );
       }
       if (!ran.ok) {
-        zSetMessage(
-          myId,
-          dialogue,
-          [
-            { str: "Internal callback error", style: { color: "red" } },
-            { str: "\nClick to continue", style: { color: "gray" } },
-          ] as CustomTextStyling,
-        );
+        zSetMessage(myId, dialogue, [
+          { str: "Internal callback error", style: { color: "red" } },
+          { str: "\nClick to continue", style: { color: "gray" } },
+        ] as CustomTextStyling);
         return false;
       }
       const kind = zResultKind(ran.result);
       if (kind.kind === "error") {
-        zSetMessage(
-          myId,
-          dialogue,
-          [
-            { str: kind.message, style: { color: "red" } },
-            { str: "\nClick to continue", style: { color: "gray" } },
-          ] as CustomTextStyling,
-        );
+        zSetMessage(myId, dialogue, [
+          { str: kind.message, style: { color: "red" } },
+          { str: "\nClick to continue", style: { color: "gray" } },
+        ] as CustomTextStyling);
         return false;
       }
       if (kind.kind === "success") followUps = kind.next;
@@ -942,7 +986,11 @@ export namespace DialogueFramework {
     zSetMessage(
       myId,
       processor.dialogue,
-      zCreateInputMessage(processor.dialogue, `\nInput: [ ${message} ]`, "Type your input in chat"),
+      zCreateInputMessage(
+        processor.dialogue,
+        `\nInput: [ ${message} ]`,
+        "Type your input in chat",
+      ),
     );
     return false;
   }
@@ -985,8 +1033,8 @@ export namespace DialogueFramework {
     const state = processor.cmState as ZCMState_StaticTypewritten;
     if (!state.isWaitingTime) return;
     state.elapsed = (state.elapsed ?? 0) + 1;
-    const duration = processor.dialogue.time ??
-      (processor.dialogue.typewritten ? 1 : 2);
+    const duration =
+      processor.dialogue.time ?? (processor.dialogue.typewritten ? 1 : 2);
     if (state.elapsed >= duration) zEndCurrentDialogue(myId);
   }
 
