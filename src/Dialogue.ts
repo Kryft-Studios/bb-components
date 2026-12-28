@@ -363,10 +363,9 @@ export namespace DialogueFramework {
   }
 
   export function onPlayerJoin(myId: string) {
-      UIUnited.onPlayerJoin(myId);
-      zQueue[myId] = { processors: [] };
-    },
-  };
+    UIUnited.onPlayerJoin(myId);
+    zQueue[myId] = { processors: [] };
+  }
 
   export function onPlayerLeave(myId: string) {
     zCleanButtons(myId);
