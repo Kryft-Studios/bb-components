@@ -1,7 +1,8 @@
 
 import { Codec, CodecFramework } from "./Codec";
+import { JICTreeCheck } from "./JustInCase";
 
-export namespace Database {
+export namespace zDatabase {
   const MAX_SLOTS = 35;
   const SLOT_LENGTH = 1900;
 
@@ -24,10 +25,10 @@ export namespace Database {
       return splitByLength(JSON.stringify(obj), SLOT_LENGTH);
     }
 
-    export const ParserMetadataConfig: Codec.EncodingConfig = {
+    export const ParserMetaDataConfig: Codec.EncodingConfig = {
       type: "object",
       properties: {
-        slotsUsed: {
+        zSlotsUsed: {
           type: "number",
           signed: false,
           length: {
@@ -45,16 +46,16 @@ export namespace Database {
       },
     };
 
-    function encodeMetadata(
-      slotsUsed: number,
+    function encodeMetazData(
+      zSlotsUsed: number,
       warnDidntSave: boolean,
     ): string {
       return CodecFramework.encode(
         {
-          slotsUsed,
+          zSlotsUsed,
           warnDidntSave: warnDidntSave ? 1 : 0,
         },
-        ParserMetadataConfig,
+        ParserMetaDataConfig,
       );
     }
 
@@ -65,25 +66,25 @@ export namespace Database {
     export function loadSlots(
       slotGetter: (slot: number) => string | undefined,
     ):
-      | { warning: boolean; slotsUsed: number; obj: Record<string, string> }
+      | { warning: boolean; zSlotsUsed: number; obj: Record<string, string> }
       | false
       | undefined {
       try {
-        const metadata = slotGetter(0);
+        const metazData = slotGetter(0);
 
-        if (typeof metadata === "undefined")
+        if (typeof metazData === "undefined")
           return;
 
-        const pMetadata = CodecFramework.decode(
-          metadata,
-          ParserMetadataConfig,
+        const pMetazData = CodecFramework.decode(
+          metazData,
+          ParserMetaDataConfig,
         ) as {
-          slotsUsed: number;
+          zSlotsUsed: number;
           warnDidntSave: number;
         };
 
-        const slots = pMetadata.slotsUsed;
-        const warning = pMetadata.warnDidntSave;
+        const slots = pMetazData.zSlotsUsed;
+        const warning = pMetazData.warnDidntSave;
 
         if (
           !Number.isInteger(slots) ||
@@ -128,7 +129,7 @@ export namespace Database {
 
         return {
           warning: warning === 1,
-          slotsUsed: slots,
+          zSlotsUsed: slots,
           obj,
         };
       } catch {
@@ -139,8 +140,8 @@ export namespace Database {
     /** Returns false if saving failed. */
     export function saveSlots(
       obj: Record<string, string>,
-      slotSetter: (slot: number, data: string) => void,
-      slotsUsedBefore: number,
+      slotSetter: (slot: number, zData: string) => void,
+      zSlotsUsedBefore: number,
     ): false | void {
       try {
         const encoded = encodeIntoSlots(obj);
@@ -148,7 +149,7 @@ export namespace Database {
         if (encoded.length > MAX_SLOTS) {
           slotSetter(
             0,
-            encodeMetadata(slotsUsedBefore, true),
+            encodeMetazData(zSlotsUsedBefore, true),
           );
           return false;
         }
@@ -156,18 +157,18 @@ export namespace Database {
         // Mark the save as potentially incomplete.
         slotSetter(
           0,
-          encodeMetadata(slotsUsedBefore, true),
+          encodeMetazData(zSlotsUsedBefore, true),
         );
 
-        // Write all data chunks.
+        // Write all zData chunks.
         for (let i = 0; i < encoded.length; i++) {
           slotSetter(i + 1, encoded[i]);
         }
 
-        // Commit metadata only after all chunks were written.
+        // Commit metazData only after all chunks were written.
         slotSetter(
           0,
-          encodeMetadata(encoded.length, false),
+          encodeMetazData(encoded.length, false),
         );
       } catch {
         return false;
@@ -176,14 +177,14 @@ export namespace Database {
   }
 
   export namespace MoonstoneDB {
-    const Data: Record<string, Record<string, string>> = {};
-    const SlotsUsed: Record<string, number> = {};
+    const zData: Record<string, Record<string, string>> = {};
+    const zSlotsUsed: Record<string, number> = {};
 
     export function get(
       myId: string,
       key: string,
     ): string | undefined {
-      return Data[myId]?.[key];
+      return zData[myId]?.[key];
     }
 
     export function set(
@@ -191,22 +192,22 @@ export namespace Database {
       key: string,
       value: string,
     ): void {
-      const playerData = Data[myId];
+      const playerzData = zData[myId];
 
-      if (!playerData)
-        throw new Error("Player database has not been initialized");
+      if (!playerzData)
+        throw new Error("Player zDatabase has not been initialized");
 
-      playerData[key] = value;
+      playerzData[key] = value;
     }
 
     export const onPlayerLeave = (myId: string) => {
-      const playerData = Data[myId];
+      const playerzData = zData[myId];
 
-      if (!playerData)
+      if (!playerzData)
         return;
 
       JSONEncoder.saveSlots(
-        playerData,
+        playerzData,
         (slot, string) =>
           api.setMoonstoneChestItemSlot(
             myId,
@@ -215,11 +216,11 @@ export namespace Database {
             1,
             { customDescription: string },
           ),
-        SlotsUsed[myId] ?? 0,
+        zSlotsUsed[myId] ?? 0,
       );
 
-      delete Data[myId];
-      delete SlotsUsed[myId];
+      delete zData[myId];
+      delete zSlotsUsed[myId];
     };
 
     export const onPlayerAttemptOpenChest = (myId: string) => {
@@ -235,20 +236,20 @@ export namespace Database {
       if (loaded === false) {
         api.kickPlayer(
           myId,
-          "Uh oh! We failed to load your database.",
+          "Uh oh! We failed to load your zDatabase.",
         );
         return;
       }
 
-      Data[myId] = loaded?.obj ?? Object.create(null);
-      SlotsUsed[myId] = loaded?.slotsUsed ?? 0;
+      zData[myId] = loaded?.obj ?? Object.create(null);
+      zSlotsUsed[myId] = loaded?.zSlotsUsed ?? 0;
 
       if (loaded?.warning) {
         api.addUiRequestPopup(
           myId,
           `Uh oh!
-The last time you saved your database, we couldn't save properly!
-This might be because your database is getting full (maximum approximately 66,500 characters).`,
+The last time you saved your zDatabase, we couldn't save properly!
+This might be because your zDatabase is getting full (maximum approximately 66,500 characters).`,
         );
       }
     };

@@ -5,6 +5,7 @@ import {
 } from "bloxd-types";
 import { Logger } from "./Logger";
 import { UIUnited } from "./UIUnited";
+import { JICTreeCheck } from "./JustInCase";
 
 export namespace DialogueFramework {
   export type StoppableResult =
@@ -236,6 +237,31 @@ export namespace DialogueFramework {
   const zTypewriters: Record<string, Generator<void, void, unknown>> = {};
   const zTypewriterProgress: Record<string, number> = {};
 
+  function zHasCurrentProcessor(myId: string, context: string): boolean {
+    if (!JICTreeCheck(context, zQueue, myId)) return false;
+    const queue = zQueue[myId];
+    if (!Array.isArray(queue.processors) || queue.processors.length === 0) {
+      return false;
+    }
+    if (!JICTreeCheck(context, zQueue, myId, "processors", 0)) return false;
+    const sequence = queue.processors[0];
+    if (
+      !Array.isArray(sequence.dialogueProcessors) ||
+      sequence.dialogueProcessors.length === 0
+    ) {
+      return false;
+    }
+    return JICTreeCheck(
+      context,
+      zQueue,
+      myId,
+      "processors",
+      0,
+      "dialogueProcessors",
+      0,
+    );
+  }
+
   function zGetText(
     text: ZText,
   ): string | CustomTextStyling | TextWithDisplayOptions {
@@ -422,9 +448,8 @@ export namespace DialogueFramework {
   }
 
   function zGetTypewriterText(myId: string): string | CustomTextStyling {
-    const dialogue =
-      zQueue[myId]?.processors[0]?.dialogueProcessors[0]?.dialogue;
-    if (!dialogue) return "";
+    if (!zHasCurrentProcessor(myId, "Dialogue typewriter text")) return "";
+    const dialogue = zQueue[myId].processors[0].dialogueProcessors[0].dialogue;
     const text = zGetText(dialogue.text);
     const source =
       typeof text === "object" && "content" in text ? text.content : text;
@@ -451,15 +476,16 @@ export namespace DialogueFramework {
   }
 
   function zTickTypewriter(myId: string) {
+    if (!JICTreeCheck("Dialogue typewriter state", zTypewriters, myId)) return;
     const effect = zTypewriters[myId];
     if (!effect) return;
     const result = effect.next();
-    const dialogue = zQueue[myId]?.processors[0]?.dialogueProcessors[0];
-    if (!dialogue) {
+    if (!zHasCurrentProcessor(myId, "Dialogue typewriter processor")) {
       delete zTypewriters[myId];
       delete zTypewriterProgress[myId];
       return;
     }
+    const dialogue = zQueue[myId].processors[0].dialogueProcessors[0];
     if (!result.done) {
       zTypewriterProgress[myId] = (zTypewriterProgress[myId] ?? 0) + 1;
       zSetTypewriterPreview(myId, dialogue.dialogue as Dialogue);
@@ -590,6 +616,10 @@ export namespace DialogueFramework {
   }
 
   function zBeginCurrentDialogue(myId: string) {
+    if (!JICTreeCheck("Dialogue player queue", zQueue, myId)) return;
+    if (!JICTreeCheck("Dialogue queue sequence", zQueue, myId, "processors", 0)) {
+      return;
+    }
     const sequence = zQueue[myId]?.processors[0];
     if (!sequence) return;
     const processor = sequence.dialogueProcessors[0];
@@ -675,12 +705,18 @@ export namespace DialogueFramework {
   }
 
   function zInsertFollowUps(myId: string, followUps: Dialogue[]) {
+    if (!JICTreeCheck("Dialogue follow-up queue", zQueue, myId)) return;
+    if (!JICTreeCheck("Dialogue follow-up sequence", zQueue, myId, "processors", 0)) {
+      return;
+    }
     const sequence = zQueue[myId]?.processors[0];
     if (!sequence) return;
     sequence.dialogueProcessors.unshift(...zPrepare(followUps));
   }
 
   function zEndSequence(myId: string) {
+    if (!JICTreeCheck("Dialogue sequence queue", zQueue, myId)) return;
+    if (!JICTreeCheck("Dialogue sequence", zQueue, myId, "processors", 0)) return;
     const sequence = zQueue[myId]?.processors[0];
     if (!sequence) return;
     zRunCallback(() => sequence.onEnd?.(myId));
@@ -689,6 +725,7 @@ export namespace DialogueFramework {
   }
 
   function zSkipCurrentDialogue(myId: string) {
+    if (!zHasCurrentProcessor(myId, "Dialogue skipped processor")) return;
     const sequence = zQueue[myId]?.processors[0];
     if (!sequence) return;
     const processor = sequence.dialogueProcessors[0];
@@ -706,6 +743,7 @@ export namespace DialogueFramework {
   }
 
   function zEndCurrentDialogue(myId: string) {
+    if (!zHasCurrentProcessor(myId, "Dialogue completed processor")) return;
     const sequence = zQueue[myId]?.processors[0];
     if (!sequence) return;
     const processor = sequence.dialogueProcessors[0];
@@ -740,8 +778,9 @@ export namespace DialogueFramework {
   }
 
   function zEndInputDialogue(myId: string): boolean {
-    const processor = zQueue[myId]?.processors[0]?.dialogueProcessors[0];
-    if (!processor || processor.dialogue.type !== "input") return false;
+    if (!zHasCurrentProcessor(myId, "Dialogue input processor")) return false;
+    const processor = zQueue[myId].processors[0].dialogueProcessors[0];
+    if (processor.dialogue.type !== "input") return false;
     const dialogue = processor.dialogue;
     const input = zPlayerInput[myId];
     if (input === undefined) {
@@ -829,8 +868,9 @@ export namespace DialogueFramework {
   }
 
   function zEndOptionDialogue(myId: string): boolean {
-    const processor = zQueue[myId]?.processors[0]?.dialogueProcessors[0];
-    if (!processor || processor.dialogue.type !== "options") return false;
+    if (!zHasCurrentProcessor(myId, "Dialogue options processor")) return false;
+    const processor = zQueue[myId].processors[0].dialogueProcessors[0];
+    if (processor.dialogue.type !== "options") return false;
     const dialogue = processor.dialogue;
     const index = zSelectedOption[myId];
     if (index === undefined) {
@@ -920,15 +960,22 @@ export namespace DialogueFramework {
   }
 
   function zEndClickDialogue(myId: string): boolean {
-    const processor = zQueue[myId]?.processors[0]?.dialogueProcessors[0];
-    if (!processor || processor.dialogue.type !== "click-to-end") return false;
+    if (!zHasCurrentProcessor(myId, "Dialogue click processor")) return false;
+    const processor = zQueue[myId].processors[0].dialogueProcessors[0];
+    if (processor.dialogue.type !== "click-to-end") return false;
     const dialogue = processor.dialogue;
-    if (zTypewriters[myId] && dialogue.clickToSkip) {
+    const hasTypewriter = JICTreeCheck(
+      "Dialogue click typewriter",
+      zTypewriters,
+      myId,
+    );
+    if (hasTypewriter && dialogue.clickToSkip) {
       delete zTypewriters[myId];
+      delete zTypewriterProgress[myId];
       zSetMessage(myId, dialogue, zGetText(dialogue.text));
       return false;
     }
-    if (zTypewriters[myId]) return false;
+    if (hasTypewriter) return false;
 
     const callback = dialogue.callbacks?.onDone;
     let followUps: Dialogue[] = [];
@@ -976,8 +1023,9 @@ export namespace DialogueFramework {
   }
 
   export function onPlayerChat(myId: string, message: string): false | void {
-    const processor = zQueue[myId]?.processors[0]?.dialogueProcessors[0];
-    if (!processor || processor.dialogue.type !== "input") return;
+    if (!zHasCurrentProcessor(myId, "Dialogue chat input processor")) return;
+    const processor = zQueue[myId].processors[0].dialogueProcessors[0];
+    if (processor.dialogue.type !== "input") return;
     zPlayerInput[myId] = message;
     zSetMessage(
       myId,
@@ -992,8 +1040,8 @@ export namespace DialogueFramework {
   }
 
   export function onPlayerPressedButton(myId: string, id: string) {
-    const processor = zQueue[myId]?.processors[0]?.dialogueProcessors[0];
-    if (!processor) return;
+    if (!zHasCurrentProcessor(myId, "Dialogue button processor")) return;
+    const processor = zQueue[myId].processors[0].dialogueProcessors[0];
     if (id === "ok_im" && processor.dialogue.type === "input") {
       zEndInputDialogue(myId);
     } else if (
@@ -1023,8 +1071,8 @@ export namespace DialogueFramework {
   }
 
   function zPollQueued(myId: string) {
-    const processor = zQueue[myId]?.processors[0]?.dialogueProcessors[0];
-    if (!processor) return;
+    if (!zHasCurrentProcessor(myId, "Dialogue tick processor")) return;
+    const processor = zQueue[myId].processors[0].dialogueProcessors[0];
     if (processor.dialogue.type !== "static") return;
     const state = processor.cmState as ZCMState_StaticTypewritten;
     if (!state.isWaitingTime) return;
@@ -1036,7 +1084,7 @@ export namespace DialogueFramework {
 
   export function tick() {
     for (const myId of api.getPlayerIds()) {
-      if (!zQueue[myId]) continue;
+      if (!JICTreeCheck("Dialogue player queue", zQueue, myId)) continue;
       zPollQueued(myId);
       zTickTypewriter(myId);
       zBeginCurrentDialogue(myId);

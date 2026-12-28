@@ -7,6 +7,9 @@ import { UIUnited } from "./UIUnited";
 import { BWF } from "./BWF";
 import mitt from "mitt";
 import { ShopItem } from "bloxd-types";
+import { JICTreeCheck } from "./JustInCase";
+import { zDatabase } from "./Database";
+
 export namespace QuestFramework {
   export class Quest {
     constructor(public configuration: QuestHandler.QuestConfiguration) {}
@@ -51,7 +54,7 @@ export namespace QuestFramework {
                 callback: heartbeat.callback,
                 after: (myId, state, checklist, killer) => {
                   if (checklist[checklistItemName]) {
-                    this.makeUI(myId, true);
+                    this.makeUI(myId);
                   }
                 },
               },
@@ -150,6 +153,7 @@ export namespace QuestFramework {
       iAmNotOPL: boolean = true,
       requestsNoEnd: boolean = false,
     ) {
+      if (QuestHandler.zActiveQuest[myId] !== this) return;
       this.removeHeartbeats(myId);
       if (iAmNotOPL) {
         this.clearUI(myId);
@@ -190,12 +194,11 @@ export namespace QuestFramework {
       delete this.completeable[myId];
       delete this.heartbeatIds[myId];
     }
-    makeUI(myId: string, active: boolean = false) {
+    makeUI(myId: string) {
       QuestHandler.events.emit("uiUpdated", {
         myId,
         quest: this,
         type: "normal",
-        active,
       });
     }
     removeHeartbeats(myId: string) {
@@ -207,10 +210,13 @@ export namespace QuestFramework {
         }
     }
     onLeave(myId: string) {
-      if (this.configuration.callbacks.playerLeaves) {
-        QuestHandler.Fenced(this.configuration.callbacks.playerLeaves, myId);
+      if (QuestHandler.zActiveQuest[myId] === this) {
+        if (this.configuration.callbacks.playerLeaves) {
+          QuestHandler.Fenced(this.configuration.callbacks.playerLeaves, myId);
+        }
+
+        this.killQuest(myId, "manually-killed-requests-no-end", false);
       }
-      this.killQuest(myId, "manually-killed-requests-no-end", false);
     }
   }
 
@@ -228,12 +234,8 @@ export namespace QuestFramework {
       uiUpdated: {
         myId: string;
         quest: Quest;
-      } & (
-        | {
-            type: "clear";
-          }
-        | { type: "normal"; active: boolean }
-      );
+        type: "clear" | "normal";
+      };
       startQuest: {
         myId: string;
         quest: Quest;
@@ -472,17 +474,14 @@ export namespace QuestFramework {
       );
       UIUnited.RightInfoText.set(info.myId, config.uiUnitedRITId, []);
     }
-    export function updateUI(info: {
-      myId: string;
-      quest: Quest;
-      active: boolean;
-    }) {
+    export function updateUI(info: { myId: string; quest: Quest }) {
+      const active = info.quest === QuestHandler.zActiveQuest[info.myId];
       const chklistVals = Object.values(info.quest.checklist[info.myId]);
       if (
         info.quest.lastUIUpdateCache[info.myId] &&
         info.quest.completeable[info.myId] ===
           info.quest.lastUIUpdateCache[info.myId][0] &&
-        info.active === info.quest.lastUIUpdateCache[info.myId][1] &&
+        active === info.quest.lastUIUpdateCache[info.myId][1] &&
         info.quest.lastUIUpdateCache[info.myId][2].every(
           (a, i) => chklistVals[i] === a,
         )
@@ -490,7 +489,7 @@ export namespace QuestFramework {
         return;
       info.quest.lastUIUpdateCache[info.myId] = [
         info.quest.completeable[info.myId],
-        info.active,
+        active,
         chklistVals,
       ];
       const completable = info.quest.completeable[info.myId];
@@ -500,23 +499,33 @@ export namespace QuestFramework {
         `Quest_${info.quest.QuestID}`,
         {
           image: info.quest.configuration.icon,
-          ...(!info.active
-            ? {
-                buyButtonText: completable ? "Complete" : "Track",
-                onBoughtMessage: completable
-                  ? config.onBoughtMessage.ifCompleteable
-                  : config.onBoughtMessage.ifTracking,
-              }
-            : {}),
-          canBuy: !info.active,
+
+          buyButtonText: completable
+            ? "Complete"
+            : active
+              ? "Untrack"
+              : "Track",
+          onBoughtMessage: completable
+            ? config.onBoughtMessage.ifCompleteable
+            : active
+              ? "Now untracking this quest."
+              : config.onBoughtMessage.ifTracking,
+
           customTitle: info.quest.configuration.name,
-          description: info.quest.configuration.description,
+          description: [
+            "[",
+            QuestRegistry.get$id(info.quest) as string,
+            "]",
+            ...(typeof info.quest.configuration.description === "string"
+              ? [info.quest.configuration.description]
+              : info.quest.configuration.description),
+          ],
           redDot: completable,
-          isSelected: info.active,
-          ...(!info.active ? { sortPriority: 1 } : {}),
+          isSelected: active,
+          ...(!active ? { sortPriority: 1 } : {}),
         },
       );
-      if (info.active) {
+      if (active) {
         UIUnited.RightInfoText.set(info.myId, config.uiUnitedRITId, [
           ...config.questHeader,
           "\n",
@@ -559,6 +568,9 @@ export namespace QuestFramework {
       }
     }
     export function initialize(confi: Config = {}) {
+      if (config !== undefined) {
+        Logger.warn("At QuestFramework.QuestUI.initialize: Reinitialization!");
+      }
       config = {
         ...defaultConfig,
         ...confi,
@@ -624,15 +636,39 @@ export namespace QuestFramework {
           return;
         } else {
           if (item.buyButtonText === "Complete")
-            QuestBackpack.complete(myId, userInput);
-          else QuestBackpack.focusQuest(myId, userInput);
+            QuestBackpack.complete(
+              myId,
+              userInput,
+              "manually-killed-requests-no-end",
+            );
+          else if (item.buyButtonText === "Track")
+            QuestBackpack.focusQuest(myId, item.description[1] as string);
+          else QuestBackpack.unfocus(myId, item.description[1] as string);
         }
       }
     }
   }
   export namespace QuestBackpack {
     export const zQuests: Record<PlayerId, Set<string>> = {};
+    export const zRequestsNoFocus: Record<PlayerId, Set<string>> = {};
+    function isInitialized(myId: string): boolean {
+      return (
+        JICTreeCheck(
+          "QuestBackpack quests not initialized for player",
+          zQuests,
+          myId,
+        ) &&
+        JICTreeCheck(
+          "QuestBackpack focus requests not initialized for player",
+          zRequestsNoFocus,
+          myId,
+        )
+      );
+    }
+
     export function assign(myId: string, quest: string) {
+      if (!isInitialized(myId)) return;
+
       if (zQuests[myId].has(quest)) return;
       if (!QuestRegistry.has$id(quest)) {
         Logger.error(
@@ -647,6 +683,8 @@ export namespace QuestFramework {
       attemptFocusQuest(myId);
     }
     export function focusQuest(myId: string, id: string) {
+      if (!isInitialized(myId)) return;
+
       if (!zQuests[myId].has(id)) {
         Logger.warn(
           'QuestBackpack.focusQuest: Attempted to focus quest "',
@@ -657,6 +695,9 @@ export namespace QuestFramework {
         );
         return;
       }
+      const quest = QuestRegistry.get$quest(id);
+      if (!quest) return;
+      zRequestsNoFocus[myId].delete(id);
       if (QuestHandler.zActiveQuest[myId]) {
         QuestHandler.zActiveQuest[myId].killQuest(
           myId,
@@ -665,18 +706,28 @@ export namespace QuestFramework {
           true,
         );
       }
-      QuestHandler.zActiveQuest[myId] = QuestRegistry.get$quest(id) as Quest;
+      QuestHandler.zActiveQuest[myId] = quest;
       QuestHandler.zActiveQuest[myId].assign(myId);
     }
     export function attemptFocusQuest(myId: string) {
+      if (!isInitialized(myId)) return;
       if (!QuestHandler.zActiveQuest[myId] && zQuests[myId].size > 0) {
-        focusQuest(myId, zQuests[myId].entries().next().value);
+        const gen = zQuests[myId].entries();
+        let val = gen.next();
+        while (!val.done) {
+          if (!zRequestsNoFocus[myId].has(val.value)) {
+            focusQuest(myId, val.value);
+            return;
+          }
+          val = gen.next();
+        }
       }
     }
     export function initialize() {
       QuestHandler.events.on("killQuest", (info) => {
         const myId = info.myId;
         if (info.reason !== "completed") return;
+        if (!isInitialized(myId)) return;
         if (!QuestHandler.zActiveQuest[myId]) return;
         if (info.quest === QuestHandler.zActiveQuest[myId]) {
           const id = QuestRegistry.get$id(QuestHandler.zActiveQuest[myId]);
@@ -689,9 +740,27 @@ export namespace QuestFramework {
     }
     export function onPlayerJoin(myId: string) {
       zQuests[myId] = new Set();
+      zRequestsNoFocus[myId] = new Set();
     }
     export function onPlayerLeave(myId: string) {
       delete zQuests[myId];
+      delete zRequestsNoFocus[myId];
+    }
+    export function unfocus(myId: string, id: string) {
+      if (!isInitialized(myId)) return;
+      if (!zQuests[myId].has(id)) return;
+      zRequestsNoFocus[myId].add(id);
+      const activeQuest = QuestHandler.zActiveQuest[myId];
+      if (activeQuest && activeQuest === QuestRegistry.get$quest(id)) {
+        activeQuest.killQuest(
+          myId,
+          "manually-killed-requests-no-end",
+          true,
+          true,
+        );
+        delete QuestHandler.zActiveQuest[myId];
+      }
+      attemptFocusQuest(myId);
     }
     export function complete(
       myId: string,
@@ -701,6 +770,8 @@ export namespace QuestFramework {
         "prechecked"
       > = "completed",
     ) {
+      if (!isInitialized(myId)) return;
+
       if (!zQuests[myId].has(quest)) {
         Logger.warn(
           'QuestBackpack.complete: Attempted completing quest: "',
@@ -712,16 +783,18 @@ export namespace QuestFramework {
         return;
       }
       zQuests[myId].delete(quest);
-      if (QuestRegistry.get$quest(quest) === QuestHandler.zActiveQuest[myId]) {
-        QuestHandler.zActiveQuest[myId].killQuest(myId, result);
+      zRequestsNoFocus[myId].delete(quest);
+      const activeQuest = QuestHandler.zActiveQuest[myId];
+      if (activeQuest && QuestRegistry.get$quest(quest) === activeQuest) {
+        activeQuest.killQuest(myId, result);
         delete QuestHandler.zActiveQuest[myId];
       }
       attemptFocusQuest(myId);
     }
   }
   export function onPlayerJoin(myId: string) {
-    QuestUI.onPlayerJoin(myId);
     QuestBackpack.onPlayerJoin(myId);
+    QuestUI.onPlayerJoin(myId);
   }
   export function onPlayerLeave(myId: string) {
     QuestBackpack.onPlayerLeave(myId);
