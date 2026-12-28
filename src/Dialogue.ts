@@ -362,9 +362,7 @@ export namespace DialogueFramework {
     });
   }
 
-  export const onPlayerJoin: DependedCallback<typeof globalThis["onPlayerJoin"]> = {
-    dependencies: [UIUnited.onPlayerJoin],
-    callback(myId: string) {
+  export function onPlayerJoin(myId: string) {
       UIUnited.onPlayerJoin(myId);
       zQueue[myId] = { processors: [] };
     },

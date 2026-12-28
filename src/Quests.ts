@@ -240,13 +240,6 @@ export namespace QuestFramework {
       };
     };
     export const events = mitt<ZEvents>();
-    export let SHOP_CATEGORY_KEY = "Quests";
-    export let QUEST_HEADER: CustomTextStyling = [
-      { str: "Quests", style: { color: "yellow", fontSize: "18px" } },
-    ];
-    export let CHECKLIST_HEADER: CustomTextStyling = [
-      { str: "Checklist", style: { fontWeight: "bold" } },
-    ];
     export const ID = new SeqIDs(36);
     export const zActiveQuest: Record<PlayerId, Quest | undefined> = {};
     export function onPlayerLeave(myId: string) {
@@ -277,9 +270,6 @@ export namespace QuestFramework {
     } = {};
     export interface InitializationConfiguration {
       heartbeatCallbacks: UserCallbacks[];
-      shopCategoryKey?: string;
-      questsHeader?: CustomTextStyling;
-      checklistHeader?: CustomTextStyling;
     }
     export function Fenced<Fn extends Function>(
       callback: Fn,
@@ -297,17 +287,6 @@ export namespace QuestFramework {
       }
     }
     export function configurate(configuration: InitializationConfiguration) {
-      if (configuration.shopCategoryKey)
-        SHOP_CATEGORY_KEY = configuration.shopCategoryKey;
-      api.configureShopCategory(SHOP_CATEGORY_KEY, {
-        description: "This category displays your quests",
-      });
-      if (configuration.questsHeader) {
-        QUEST_HEADER = configuration.questsHeader;
-      }
-      if (configuration.checklistHeader) {
-        CHECKLIST_HEADER = configuration.checklistHeader;
-      }
       for (const callback of configuration.heartbeatCallbacks) {
         zHeartbeatCallbacksRegistry[callback] = new Map();
         HeartbeatCallbackHandlers[callback] = (
@@ -739,5 +718,29 @@ export namespace QuestFramework {
       }
       attemptFocusQuest(myId);
     }
+  }
+  export function onPlayerJoin(myId: string) {
+    QuestUI.onPlayerJoin(myId);
+    QuestBackpack.onPlayerJoin(myId);
+  }
+  export function onPlayerLeave(myId: string) {
+    QuestBackpack.onPlayerLeave(myId);
+    QuestHandler.onPlayerLeave(myId);
+  }
+  export function init(
+    qConfig: QuestHandler.InitializationConfiguration,
+    uiConfig?: QuestUI.Config,
+  ) {
+    QuestHandler.configurate(qConfig);
+    QuestUI.initialize(uiConfig);
+  }
+  export function onPlayerBoughtShopItem(
+    myId: string,
+    cat: string,
+    key: string,
+    item: ShopItem,
+    userInput: string,
+  ) {
+    QuestUI.onPlayerBoughtShopItem(myId, cat, key, item, userInput);
   }
 }
