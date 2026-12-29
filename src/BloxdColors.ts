@@ -1,3 +1,4 @@
+/** Shared Bloxd UI, team, background, and gameplay color values. */
 export const BloxdColors = {
   system: "#cef3ff",
   goldUiText: "#f5d142",

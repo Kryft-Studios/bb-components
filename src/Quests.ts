@@ -4,16 +4,24 @@ import { Logger } from "./Logger";
 import { PlayerId } from "bloxd-types";
 import SeqIDs from "seq-ids";
 import { UIUnited } from "./UIUnited";
-import { BWF } from "./BWF";
+import { BWF } from "./BudgetedWork";
 import mitt from "mitt";
 import { ShopItem } from "bloxd-types";
 import { JICTreeCheck } from "./JustInCase";
 import { zDatabase } from "./Database";
 
+/**
+ * Quest definitions, tracking, heartbeat processing, and player-facing UI.
+ * Configure callbacks with {@link init}, initialize
+ * {@link QuestBackpack.initialize} once, register definitions in
+ * {@link QuestRegistry}, and forward configured runtime callbacks.
+ */
 export namespace QuestFramework {
+  /** A quest definition with per-player runtime and UI state. */
   export class Quest {
     constructor(public configuration: QuestHandler.QuestConfiguration) {}
     heartbeatIds: Record<PlayerId, { callbackName: string; id: string }[]> = {};
+    /** Registers the quest's heartbeat callbacks for a player. */
     assignHeartbeats(myId: string) {
       const collected: QuestHandler.zHeartbeatCallbacksRegistry = {};
       const killer = {};
@@ -80,7 +88,7 @@ export namespace QuestFramework {
         }
       }
     }
-    /** Not responsible for zActiveQuest */
+    /** Starts this quest for a player; the caller owns active-quest selection. */
     assign(myId: string) {
       const completeable = !!(
         this.configuration.callbacks.heartbeat.prechecker &&
@@ -137,6 +145,7 @@ export namespace QuestFramework {
     lastUIUpdateCache: Record<PlayerId, [boolean, boolean, boolean[]]> = {};
     completeable: Record<PlayerId, boolean> = {};
     checklist: Record<PlayerId, QuestHandler.QuestChecklistState> = {};
+    /** Emits a request to clear this quest's UI for the player. */
     clearUI(myId: string) {
       QuestHandler.events.emit("uiUpdated", {
         myId,
@@ -144,6 +153,7 @@ export namespace QuestFramework {
         type: "clear",
       });
     }
+    /** Ends this quest if it is active, removes heartbeats, and emits completion. */
     killQuest(
       myId: string,
       reason: Exclude<
@@ -194,6 +204,7 @@ export namespace QuestFramework {
       delete this.completeable[myId];
       delete this.heartbeatIds[myId];
     }
+    /** Emits a request to refresh this quest's UI. */
     makeUI(myId: string) {
       QuestHandler.events.emit("uiUpdated", {
         myId,
@@ -201,6 +212,7 @@ export namespace QuestFramework {
         type: "normal",
       });
     }
+    /** Removes this quest's heartbeat callbacks for the player. */
     removeHeartbeats(myId: string) {
       if (this.heartbeatIds[myId])
         for (const heartbeatId of this.heartbeatIds[myId]) {
@@ -209,6 +221,7 @@ export namespace QuestFramework {
           ]?.delete(heartbeatId.id);
         }
     }
+    /** Runs the optional leave callback and cleans up an active quest. */
     onLeave(myId: string) {
       if (QuestHandler.zActiveQuest[myId] === this) {
         if (this.configuration.callbacks.playerLeaves) {
@@ -220,6 +233,7 @@ export namespace QuestFramework {
     }
   }
 
+  /** Quest events, heartbeat callback wiring, and shared runtime state. */
   export namespace QuestHandler {
     export type ZEvents = {
       killQuest: {
@@ -270,6 +284,7 @@ export namespace QuestFramework {
         ...parameters: Parameters<(typeof globalThis)[K]>
       ) => void;
     } = {};
+    /** Hook names whose handlers should be created by {@link configurate}. */
     export interface InitializationConfiguration {
       heartbeatCallbacks: UserCallbacks[];
     }
@@ -288,6 +303,7 @@ export namespace QuestFramework {
         return;
       }
     }
+    /** Registers handlers for the selected Bloxd callbacks. */
     export function configurate(configuration: InitializationConfiguration) {
       for (const callback of configuration.heartbeatCallbacks) {
         zHeartbeatCallbacksRegistry[callback] = new Map();
@@ -344,6 +360,7 @@ export namespace QuestFramework {
     export interface Killer {
       shouldKill?: boolean;
     }
+    /** Quest heartbeat callback plus the original Bloxd callback parameters. */
     export type HeartbeatCallback<
       K extends UserCallbacks,
       ReturnValMod = void,
@@ -354,6 +371,7 @@ export namespace QuestFramework {
       killer: Killer,
       ...parameters: Parameters<(typeof globalThis)[K]>
     ) => void | ReturnValMod;
+    /** Associates a quest callback with one Bloxd callback hook. */
     export type Heartbeat = {
       [K in UserCallbacks]: {
         /** You must later run this callback in HeartbeatCallbackHandlers */
@@ -367,6 +385,7 @@ export namespace QuestFramework {
       heartbeats: Heartbeat[];
     }
     export type QuestChecklist = Record<string, QuestChecklistItem>;
+    /** Defines UI metadata, checklist items, and lifecycle callbacks for a quest. */
     export interface QuestConfiguration {
       icon?: string;
       name?: string;
@@ -376,6 +395,7 @@ export namespace QuestFramework {
       noManualRemove?: boolean;
       // autoSavedInDb?: boolean; // default true // not impl this for now.
     }
+    /** Quest begin/end generators, precheck, heartbeat, and leave callbacks. */
     export interface Callbacks {
       begin?(myId: string): Generator;
       heartbeat: {
@@ -387,9 +407,11 @@ export namespace QuestFramework {
       playerLeaves?(myId: string): void;
     }
   }
+  /** Registers quests by stable ID and supports reverse lookup by instance. */
   export namespace QuestRegistry {
     const map = new Map<string, Quest>();
     const reverseMap = new Map<Quest, string>();
+    /** Registers or replaces a quest under an ID. */
     export function register(id: string, q: Quest) {
       const oldQuest = map.get(id);
 
@@ -407,6 +429,7 @@ export namespace QuestFramework {
       map.set(id, q);
       reverseMap.set(q, id);
     }
+    /** Looks up a quest by ID, warning when the ID is unknown. */
     export function get$quest(id: string): void | Quest {
       if (!map.has(id)) {
         Logger.warn('QuestRegistry.get$quest: unknown quest "', id, '"');
@@ -414,6 +437,7 @@ export namespace QuestFramework {
       }
       return map.get(id);
     }
+    /** Returns the registered ID for a quest instance, if registered. */
     export function get$id(q: Quest): void | string {
       if (!reverseMap.has(q)) {
         Logger.warn('QuestRegistry.get$id: unknown quest "', q, '"');
@@ -430,6 +454,7 @@ export namespace QuestFramework {
     }
   }
 
+  /** Renders quest shop items and active quest information. */
   export namespace QuestUI {
     const defaultConfig: typeof config = {
       shopCategoryKey: "Quests",
@@ -446,6 +471,7 @@ export namespace QuestFramework {
       },
       removerDescription: "Removes a quest",
     };
+    /** Optional labels, icons, and UI collection ID for the quest interface. */
     export type Config = {
       shopCategoryKey?: string;
       onBoughtMessage?: {
@@ -567,6 +593,7 @@ export namespace QuestFramework {
         ]);
       }
     }
+    /** Applies UI options and subscribes to quest UI events. */
     export function initialize(confi: Config = {}) {
       if (config !== undefined) {
         Logger.warn("At QuestFramework.QuestUI.initialize: Reinitialization!");
@@ -618,6 +645,7 @@ export namespace QuestFramework {
     export function onPlayerJoin(myId: string) {
       updateRemoverShopUI(myId);
     }
+    /** Handles shop actions for tracking, untracking, completing, or removing a quest. */
     export function onPlayerBoughtShopItem(
       myId: string,
       cat: string,
@@ -648,6 +676,7 @@ export namespace QuestFramework {
       }
     }
   }
+  /** Per-player assigned quests and active tracking state. */
   export namespace QuestBackpack {
     export const zQuests: Record<PlayerId, Set<string>> = {};
     export const zRequestsNoFocus: Record<PlayerId, Set<string>> = {};
@@ -666,6 +695,7 @@ export namespace QuestFramework {
       );
     }
 
+    /** Adds a registered quest to the player's backpack and may focus it. */
     export function assign(myId: string, quest: string) {
       if (!isInitialized(myId)) return;
 
@@ -682,6 +712,7 @@ export namespace QuestFramework {
       zQuests[myId].add(quest);
       attemptFocusQuest(myId);
     }
+    /** Makes an assigned quest active and runs its begin lifecycle. */
     export function focusQuest(myId: string, id: string) {
       if (!isInitialized(myId)) return;
 
@@ -709,6 +740,7 @@ export namespace QuestFramework {
       QuestHandler.zActiveQuest[myId] = quest;
       QuestHandler.zActiveQuest[myId].assign(myId);
     }
+    /** Focuses the first assigned quest not explicitly left unfocused. */
     export function attemptFocusQuest(myId: string) {
       if (!isInitialized(myId)) return;
       if (!QuestHandler.zActiveQuest[myId] && zQuests[myId].size > 0) {
@@ -723,6 +755,7 @@ export namespace QuestFramework {
         }
       }
     }
+    /** Subscribes the backpack to quest completion events. */
     export function initialize() {
       QuestHandler.events.on("killQuest", (info) => {
         const myId = info.myId;
@@ -738,14 +771,17 @@ export namespace QuestFramework {
         }
       });
     }
+    /** Creates the player's assigned-quest and unfocused-quest sets. */
     export function onPlayerJoin(myId: string) {
       zQuests[myId] = new Set();
       zRequestsNoFocus[myId] = new Set();
     }
+    /** Deletes the player's backpack state. */
     export function onPlayerLeave(myId: string) {
       delete zQuests[myId];
       delete zRequestsNoFocus[myId];
     }
+    /** Stops tracking an assigned quest and prevents automatic refocusing. */
     export function unfocus(myId: string, id: string) {
       if (!isInitialized(myId)) return;
       if (!zQuests[myId].has(id)) return;
@@ -762,6 +798,7 @@ export namespace QuestFramework {
       }
       attemptFocusQuest(myId);
     }
+    /** Removes an assigned quest, using the requested completion reason if active. */
     export function complete(
       myId: string,
       quest: string,
@@ -792,14 +829,21 @@ export namespace QuestFramework {
       attemptFocusQuest(myId);
     }
   }
+  /** Initializes per-player quest state and quest-shop UI on join. */
   export function onPlayerJoin(myId: string) {
     QuestBackpack.onPlayerJoin(myId);
     QuestUI.onPlayerJoin(myId);
   }
+  /** Cleans up backpack and active quest state on leave. */
   export function onPlayerLeave(myId: string) {
     QuestBackpack.onPlayerLeave(myId);
     QuestHandler.onPlayerLeave(myId);
   }
+  /**
+   * Configures heartbeat hooks and initializes the quest UI.
+   * Call {@link QuestBackpack.initialize} once separately to subscribe the
+   * player backpack to quest completion events.
+   */
   export function init(
     qConfig: QuestHandler.InitializationConfiguration,
     uiConfig?: QuestUI.Config,
@@ -807,6 +851,7 @@ export namespace QuestFramework {
     QuestHandler.configurate(qConfig);
     QuestUI.initialize(uiConfig);
   }
+  /** Forwards a Bloxd shop-purchase event to the quest UI module. */
   export function onPlayerBoughtShopItem(
     myId: string,
     cat: string,

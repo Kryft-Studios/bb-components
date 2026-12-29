@@ -1,27 +1,40 @@
 
 import { Logger } from "./Logger";
 
+/**
+ * Cooperative generator scheduler for spreading work across Bloxd ticks.
+ *
+ * The game must call {@link tick} once per runtime tick. Workers run until
+ * they finish, the runtime approaches its interrupt budget, or they yield
+ * {@link NEXT_TICK}.
+ */
 export namespace BWF {
+  /** Yield this value to resume a worker on a later game tick. */
   export const NEXT_TICK = Symbol("BWF.NEXT_TICK");
 
+  /** Read-only scheduler state shared by all workers. */
   export interface GlobalStateHook {
     tick: number;
     wasSameTick: boolean;
   }
 
+  /** Per-worker scheduler state, updated before each generator step. */
   export interface LocalStateHook {
     isHurrying: boolean;
     runsThisTick: number;
   }
 
+  /** Values a worker can yield to control when it resumes. */
   export type WorkYield = typeof NEXT_TICK | void;
 
+  /** Generator consumed by the scheduler. */
   export type WorkerGenerator = Generator<
     WorkYield,
     void,
     void
   >;
 
+  /** Creates a worker generator from the scheduler hooks. */
   export type Work = (
     globalStateHook: GlobalStateHook,
     localStateHook: LocalStateHook,
@@ -90,6 +103,7 @@ export namespace BWF {
     }
   }
 
+  /** Registers a worker and returns its ID. Throws if the ID is already in use. */
   export function assign(work: Work, id?: string): string {
     const workerId = id ?? (nextId++).toString(36);
 
@@ -113,6 +127,7 @@ export namespace BWF {
     return workerId;
   }
 
+  /** Removes a worker by ID. Returns `false` if no worker had that ID. */
   export function remove(id: string): boolean {
     if (!workers.delete(id)) {
       Logger.error("[BWF.UNKNOWNID]: Attempted to remove:", id);
@@ -122,10 +137,12 @@ export namespace BWF {
     return true;
   }
 
+  /** Checks whether a worker is currently registered. */
   export function has(id: string): boolean {
     return workers.has(id);
   }
 
+  /** Advances registered workers within the runtime's current tick budget. */
   export function tick() {
     if (isTicking) {
       Logger.error("[BWF.REENTRANT]: Attempted to run tick recursively.");
@@ -166,6 +183,7 @@ export namespace BWF {
     }
   }
 
+  /** Result of attempting to advance one worker immediately. */
   export type HurryResult =
     | "completed"
     | "budget-exhausted"
@@ -173,6 +191,7 @@ export namespace BWF {
     | "not-found"
     | "scheduler-busy";
 
+  /** Advances one worker immediately until it finishes or reaches a limit. */
   export function hurry(
     id: string,
     maxSteps: number = 1000,
@@ -210,6 +229,7 @@ export namespace BWF {
     return "step-limit";
   }
 
+  /** Attempts to hurry each worker, returning the result by worker ID. */
   export function hurryAll(
     maxStepsPerWorker: number = 1000,
   ): Map<string, HurryResult> {
@@ -227,6 +247,7 @@ export namespace BWF {
     return results;
   }
 
+  /** Returns the number of currently registered workers. */
   export function getWorkerCount(): number {
     return workers.size;
   }

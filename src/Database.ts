@@ -2,6 +2,7 @@
 import { Codec, CodecFramework } from "./Codec";
 import { JICTreeCheck } from "./JustInCase";
 
+/** Per-player string storage backed by encoded Moonstone Chest slots. */
 export namespace zDatabase {
   const MAX_SLOTS = 35;
   const SLOT_LENGTH = 1900;
@@ -18,13 +19,16 @@ export namespace zDatabase {
     return result;
   }
 
+  /** Encodes, decodes, and persists string records across chest slots. */
   export namespace JSONEncoder {
+    /** Splits a record's JSON representation into storage-sized strings. */
     export function encodeIntoSlots(
       obj: Record<string, string>,
     ): string[] {
       return splitByLength(JSON.stringify(obj), SLOT_LENGTH);
     }
 
+    /** Codec shape for the storage metadata written in slot zero. */
     export const ParserMetaDataConfig: Codec.EncodingConfig = {
       type: "object",
       properties: {
@@ -60,8 +64,9 @@ export namespace zDatabase {
     }
 
     /**
-     * undefined = likely a new player
-     * false = loading error
+     * Loads a record from slot data.
+     * @returns `undefined` when slot zero is empty (usually a new player),
+     * `false` when stored data is invalid, or the decoded record and metadata.
      */
     export function loadSlots(
       slotGetter: (slot: number) => string | undefined,
@@ -137,7 +142,10 @@ export namespace zDatabase {
       }
     }
 
-    /** Returns false if saving failed. */
+    /**
+     * Saves a record as slot-sized strings and commits metadata last.
+     * @returns `false` if encoding or writing fails; otherwise `void`.
+     */
     export function saveSlots(
       obj: Record<string, string>,
       slotSetter: (slot: number, zData: string) => void,
@@ -176,10 +184,12 @@ export namespace zDatabase {
     }
   }
 
+  /** Moonstone Chest-backed per-player key/value storage. */
   export namespace MoonstoneDB {
     const zData: Record<string, Record<string, string>> = {};
     const zSlotsUsed: Record<string, number> = {};
 
+    /** Returns the stored string, or `undefined` when the key is absent. */
     export function get(
       myId: string,
       key: string,
@@ -187,6 +197,7 @@ export namespace zDatabase {
       return zData[myId]?.[key];
     }
 
+    /** Stores a string for an initialized player. */
     export function set(
       myId: string,
       key: string,
@@ -200,6 +211,7 @@ export namespace zDatabase {
       playerzData[key] = value;
     }
 
+    /** Saves the player's cache to chest slots and releases in-memory state. */
     export const onPlayerLeave = (myId: string) => {
       const playerzData = zData[myId];
 
@@ -223,10 +235,12 @@ export namespace zDatabase {
       delete zSlotsUsed[myId];
     };
 
+    /** Bloxd chest-open hook; prevents opening the storage chest. */
     export const onPlayerAttemptOpenChest = (myId: string) => {
       return "preventOpen";
     };
 
+    /** Loads the player's chest data into the in-memory cache. */
     export const onPlayerJoin = (myId: string) => {
       const loaded = JSONEncoder.loadSlots((slot) => {
         return api.getMoonstoneChestItemSlot(myId, slot)

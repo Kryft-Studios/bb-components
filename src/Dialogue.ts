@@ -7,16 +7,27 @@ import { Logger } from "./Logger";
 import { UIUnited } from "./UIUnited";
 import { JICTreeCheck } from "./JustInCase";
 
+/**
+ * Queues and renders per-player dialogue sequences.
+ *
+ * Forward the corresponding Bloxd join, leave, chat, button, click, and tick
+ * callbacks to this namespace. Player join and leave also initialize and
+ * clean up UIUnited's per-player collections.
+ */
 export namespace DialogueFramework {
+  /** Callback outcome used by interactive dialogue to report validation errors. */
   export type StoppableResult =
     { status: "ok"; next?: Dialogue[] } | { status: "error"; message: string };
 
+  /** Tuple form of an interactive callback result: error or success. */
   export type TakeBackResult = [0, string] | [1, ""];
+  /** Convenience constructors for interactive callback outcomes. */
   export interface TakeBackHelper {
     error(message: string): [0, string];
     success(): [1, ""];
   }
 
+  /** Lifecycle callback signature for a dialogue type. */
   export type DoneC<
     isStoppable extends boolean,
     OdParameters extends unknown[] = [],
@@ -29,6 +40,7 @@ export namespace DialogueFramework {
         : Dialogue[] | void)
     | void;
 
+  /** Start and completion callbacks associated with a dialogue message. */
   export interface LifecycleCallbacks<
     DoneC_isStoppable extends boolean,
     DoneC_OdParameters extends unknown[] = [],
@@ -40,6 +52,7 @@ export namespace DialogueFramework {
     ): StoppableResult | TakeBackResult | void;
   }
 
+  /** Callback invoked as typewritten content is revealed. */
   export interface TypewriterCallbacks {
     onTypewrite(
       indexProcessedTill: number,
@@ -47,6 +60,7 @@ export namespace DialogueFramework {
     ): void;
   }
 
+  /** UI client option where a dialogue message is rendered. */
   export type MessagePosition =
     "middleTextLower" | "middleTextTop" | "middleTextUpper" | "dialogue";
 
@@ -58,10 +72,13 @@ export namespace DialogueFramework {
     ifTypewritten extends object = {},
   > = {
     type: Type;
+    /** Message content as plain, custom-styled, or display-option text. */
     text: ZText;
+    /** UI slot used for this message; defaults to `middleTextLower`. */
     messagePosition?: MessagePosition;
   } & (
     | ({
+        /** Whether the content is revealed incrementally. */
         typewritten: true;
         callbacks: Callbacks & TypewriterCallbacks;
       } & ifTypewritten)
@@ -71,6 +88,7 @@ export namespace DialogueFramework {
       }
   );
 
+  /** Dialogue message that completes after its configured tick duration. */
   export type StaticDialogue = ZDialogueBase<
     "static",
     LifecycleCallbacks<false>
@@ -83,6 +101,7 @@ export namespace DialogueFramework {
     clickToSkip?: boolean;
   }
 
+  /** Message that remains until a player clicks to continue. */
   export type CTEDialogue = ZDialogueBase<
     "click-to-end",
     LifecycleCallbacks<true>
@@ -101,6 +120,7 @@ export namespace DialogueFramework {
     | [T, T, T, T, T, T, T, T, T]
     | [T, T, T, T, T, T, T, T, T, T];
 
+  /** Interactive message where a player chooses from up to ten options. */
   export type OptionDialogue = ZDialogueBase<
     "options",
     LifecycleCallbacks<true, [optionIndexChosen: number, optionChosen: string]>,
@@ -109,14 +129,17 @@ export namespace DialogueFramework {
     options: Max10<string>;
   };
 
+  /** Interactive message that accepts the player's chat input. */
   export type InputDialogue = ZDialogueBase<
     "input",
     LifecycleCallbacks<true, [input: string]>,
     ClickToSkip
   >;
 
+  /** Any supported dialogue message variant. */
   export type Dialogue =
     StaticDialogue | InputDialogue | CTEDialogue | OptionDialogue;
+  /** An ordered list of dialogue messages for one queued sequence. */
   export type Dialogues = Dialogue[];
 
   interface ZCMState_Errorable {
@@ -376,6 +399,7 @@ export namespace DialogueFramework {
     );
   }
 
+  /** Enqueues a sequence after the player's existing sequences. */
   export function conversation(
     myId: string,
     messages: Dialogues,
@@ -388,11 +412,13 @@ export namespace DialogueFramework {
     });
   }
 
+  /** Initializes dialogue and UI state for a joining player. */
   export function onPlayerJoin(myId: string) {
     UIUnited.onPlayerJoin(myId);
     zQueue[myId] = { processors: [] };
   }
 
+  /** Clears queued dialogue, UI buttons, and input/typewriter state on leave. */
   export function onPlayerLeave(myId: string) {
     zCleanButtons(myId);
     delete zQueue[myId];
@@ -1022,6 +1048,10 @@ export namespace DialogueFramework {
     return true;
   }
 
+  /**
+   * Supplies chat input to the active input message.
+   * @returns `false` when the chat message was consumed by the dialogue.
+   */
   export function onPlayerChat(myId: string, message: string): false | void {
     if (!zHasCurrentProcessor(myId, "Dialogue chat input processor")) return;
     const processor = zQueue[myId].processors[0].dialogueProcessors[0];
@@ -1039,6 +1069,7 @@ export namespace DialogueFramework {
     return false;
   }
 
+  /** Handles dialogue custom-button presses, including option selection and confirmation. */
   export function onPlayerPressedButton(myId: string, id: string) {
     if (!zHasCurrentProcessor(myId, "Dialogue button processor")) return;
     const processor = zQueue[myId].processors[0].dialogueProcessors[0];
@@ -1066,6 +1097,7 @@ export namespace DialogueFramework {
     }
   }
 
+  /** Advances the active click-to-end dialogue for a player. */
   export function onPlayerClick(myId: string) {
     zEndClickDialogue(myId);
   }
@@ -1082,6 +1114,7 @@ export namespace DialogueFramework {
     if (state.elapsed >= duration) zEndCurrentDialogue(myId);
   }
 
+  /** Advances active typewriters and timed messages for all connected players. */
   export function tick() {
     for (const myId of api.getPlayerIds()) {
       if (!JICTreeCheck("Dialogue player queue", zQueue, myId)) continue;

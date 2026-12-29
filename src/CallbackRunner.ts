@@ -1,4 +1,11 @@
 
+/**
+ * Creates a callback runner that respects declared callback dependencies.
+ *
+ * This is an internal utility: callback dependencies are topologically ordered,
+ * callbacks whose dependencies fail are skipped, and successful return values
+ * are passed to the configured result decider.
+ */
 type CallbackFn = (...args: any[]) => any;
 
 interface DependedCallback<Callback extends CallbackFn> {

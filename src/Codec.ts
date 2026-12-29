@@ -1,53 +1,65 @@
+/** Bit-level encoder/decoder supporting schema-described primitive and compound values. */
 export namespace Codec {
+  /** Component string used to build the compact base-64-like charset. */
   export const bit6_charset$component_string =
     "abcdefghijklmnopqrstuvwxyz ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890_";
+  /** Compact character-to-index map used by strings encoded with this alphabet. */
   export const bit6_charset = new Map(
     bit6_charset$component_string.split("").map((a, i) => [a, i]),
   );
+  /** Controls how a value's length is represented in the bit stream. */
   export enum LENGTH_ENUM {
     DYNAMIC = 0,
     FIXED = 1,
     RANGED = 2,
   }
 
+  /** Length policy accepted by string and array encodings. */
   export type LengthConfig =
     | { type: LENGTH_ENUM.DYNAMIC }
     | { type: LENGTH_ENUM.FIXED; length: number }
     | { type: LENGTH_ENUM.RANGED; range: [number, number] };
 
+  /** A length policy with its precomputed bit width. */
   export type InterpretLengthConfig =
     | { type: LENGTH_ENUM.DYNAMIC }
     | { type: LENGTH_ENUM.FIXED; length: number; lengthBits: number }
     | { type: LENGTH_ENUM.RANGED; range: [number, number]; rangeBits: number };
 
+  /** Schema for a signed or unsigned integer. */
   export type NumberEncoding = {
     type: "number";
     length?: LengthConfig;
     signed?: boolean;
   };
 
+  /** Schema for a string, optionally using a compact character map. */
   export type StringEncoding = {
     type: "string";
     length?: LengthConfig;
     charset?: Map<string, number>;
   };
 
+  /** Schema for a homogeneous array. */
   export type ArrayEncoding = {
     type: "array";
     length?: LengthConfig;
     element: EncodingConfig;
   };
 
+  /** Schema for a fixed list of differently encoded elements. */
   export type TupleEncoding = {
     type: "tuple";
     tuple: EncodingConfig[];
   };
 
+  /** Schema for an object whose listed properties are encoded in schema order. */
   export type ObjectEncoding = {
     type: "object";
     properties: Record<string, EncodingConfig>;
   };
 
+  /** Recursive schema accepted by the codec. */
   export type EncodingConfig =
     | NumberEncoding
     | StringEncoding
@@ -55,6 +67,7 @@ export namespace Codec {
     | TupleEncoding
     | ObjectEncoding;
 
+  /** Packs integer values into 16-bit string code units. */
   export class BitWriter {
     curr = 0;
     used = 0;
@@ -96,6 +109,7 @@ export namespace Codec {
     }
   }
 
+  /** Reads packed integer values from 16-bit string code units. */
   export class BitReader {
     pos = 0;
     private str: string;
@@ -162,6 +176,7 @@ export namespace Codec {
     }
   }
 
+  /** Implements schema validation and encoding/decoding operations. */
   export class CodecFramework {
     readonly LENGTH_ENUM = LENGTH_ENUM;
 
@@ -482,12 +497,20 @@ export namespace Codec {
       }
     }
 
+    /**
+     * Encodes a value according to its schema.
+     * @throws If the value does not match the schema or cannot fit its bit widths.
+     */
     encode(value: unknown, cfg: EncodingConfig): string {
       const writer = new BitWriter();
       this.encodeValue(writer, value, cfg);
       return writer.finish();
     }
 
+    /**
+     * Decodes a string according to its schema and verifies trailing padding.
+     * @throws If the input is truncated, malformed, or has invalid padding.
+     */
     decode(str: string, cfg: EncodingConfig): unknown {
       const reader = new BitReader(str);
       const result = this.decodeValue(reader, cfg);
@@ -496,6 +519,8 @@ export namespace Codec {
     }
   }
 
+  /** Shared codec instance used by the database module. */
   export const framework = new CodecFramework();
 }
+/** Convenience alias for the shared {@link Codec.framework} instance. */
 export const CodecFramework = Codec.framework;

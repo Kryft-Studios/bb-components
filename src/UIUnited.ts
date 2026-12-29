@@ -8,11 +8,21 @@ import { InbuiltEffectInfo } from "bloxd-types";
 import { _TypeOf } from "bloxd-types";
 import { TextWithDisplayOptions } from "bloxd-types";
 
+/**
+ * Manages per-player collections and batches changes into Bloxd client options.
+ * Initialize and remove player state with the lifecycle hooks, and call
+ * {@link tick} once per game tick to flush dirty collections.
+ */
 export namespace UIUnited {
   const eas = new Set<string>();
   const eaMap: Record<string, ElementArray<any>> = {};
   const dirtTracker: Record<string, Set<string>> = {};
   const EA_FAIL = Symbol();
+  /**
+   * An ID-addressable collection whose mutations are flushed through a joiner.
+   * Use the predefined collections below or construct a collection for a
+   * custom element type.
+   */
   export class ElementArray<Element> {
     constructor(
       public joiner: (
@@ -96,6 +106,7 @@ export namespace UIUnited {
       }
       this.dirty(myId);
     }
+    /** Inserts an element at an index; the index is clamped to valid bounds. */
     insert(myId: string, ind: number, id: string, element: Element) {
       if (this.checkNAvail(myId, "insert")) return;
 
@@ -126,6 +137,7 @@ export namespace UIUnited {
       reverseMap[ind] = id;
       this.dirty(myId);
     }
+    /** Removes the element with this ID, if present. */
     remove(myId: string, id: string) {
       if (this.checkNAvail(myId, "remove")) return;
 
@@ -144,6 +156,7 @@ export namespace UIUnited {
           )
         : element;
     }
+    /** Appends an element with a new ID; an existing ID is rejected. */
     append(myId: string, id: string, element: Element) {
       if (this.checkNAvail(myId, "append")) return;
       const el = this.zGetEl(myId, element);
@@ -158,6 +171,7 @@ export namespace UIUnited {
       this.zReverseMap[myId][this.zIdMap[myId][id]] = id;
       this.dirty(myId);
     }
+    /** Replaces an element by ID, appending it if the ID is new. */
     set(myId: string, id: string, element: Element) {
       if (this.checkNAvail(myId, "set")) return;
     
@@ -174,13 +188,16 @@ export namespace UIUnited {
       this.zData[myId][ind] = el;
       this.dirty(myId);
     }
+    /** Inserts or replaces an element at the beginning of the collection. */
     unshift(myId: string, id: string, element: Element) {
       this.insert(myId, 0, id, element);
     }
+    /** Returns the element stored under this ID, if any. */
     get(myId: string, id: string) {
       return this.zData[myId][this.zIdMap[myId][id]];
     }
   }
+ /** Element forms accepted by text-oriented collections. */
  export type CTSElement = CustomTextStyling[number] | string | CustomTextStyling | string[] | TextWithDisplayOptions
   function zNormaliseElement(myId: string, els: CTSElement): CustomTextStyling {
       if (typeof els === "string") {
@@ -207,33 +224,39 @@ export namespace UIUnited {
       setter(myId, result);
     }
   }
+  /** Batched text collection rendered in the upper middle of the HUD. */
   export const MiddleTextUpper = new ElementArray<
     CTSElement
   >(zCTSJoiner(function(myId: string, cts: CustomTextStyling | string | TextWithDisplayOptions){
     api.setClientOption(myId, "middleTextUpper", cts)
   }), "MiddleTextUpper");
+  /** Batched text collection rendered in the lower middle of the HUD. */
   export const MiddleTextLower = new ElementArray<
     CTSElement
   >(zCTSJoiner(function(myId: string, cts: CustomTextStyling | string | TextWithDisplayOptions){
     api.setClientOption(myId, "middleTextLower", cts)
   }), "MiddleTextLower");
+  /** Batched text collection rendered at the top middle of the HUD. */
   export const MiddleTextTop = new ElementArray<
     CTSElement
   >(zCTSJoiner(function(myId: string, cts: CustomTextStyling | string | TextWithDisplayOptions){
     api.setClientOption(myId, "middleTextTop", cts)
   }), "MiddleTextTop");
+  /** Batched text collection rendered by the crosshair. */
   export const CrosshairText = new ElementArray<
     CTSElement
   >(zCTSJoiner(function(myId: string, cts: CustomTextStyling | string | TextWithDisplayOptions){
     const content = typeof cts === "object" && "content" in cts ? cts.content : cts;
     api.setClientOption(myId, "crosshairText", content)
   }), "CrosshairText");
+  /** Batched rich text collection rendered in the right information area. */
   export const RightInfoText = new ElementArray<
     CTSElement
   >(zCTSJoiner(function(myId: string, cts: CustomTextStyling | string | TextWithDisplayOptions){
     const content = typeof cts === "object" && "content" in cts ? cts.content : cts;
     api.setClientOption(myId, "RightInfoText", content)
   }), "RightInfoText");
+  /** Batched speaker-name text shown in Bloxd's dialogue panel. */
   export const DialogueText = new ElementArray<
     CTSElement
   >(zCTSJoiner(function(myId: string, cts: CustomTextStyling | string | TextWithDisplayOptions){
@@ -241,9 +264,11 @@ export namespace UIUnited {
     if(typeof cts !== "string" && cts.length<=0){ api.setClientOption(myId, "dialogue", null); return }
     api.setClientOption(myId, "dialogue", {speakerName: cts, line: ""})
   }), "DialogueText");
+  /** Batched header chips displayed in the HUD header. */
   export const HeaderChips = new ElementArray<HeaderChip>(function (myId, els) {
     api.setClientOption(myId, "headerChips", els);
   }, "HeaderChips");
+  /** Batched custom interaction buttons. Element IDs must be unique per player. */
   export const CustomButtons = new ElementArray<CustomButtonType>(
     function (myId, els) {
       api.setClientOption(myId, "customButtons", els);
@@ -254,6 +279,7 @@ export namespace UIUnited {
       return el;
     },
   );
+  /** An effect to keep applied while it remains in {@link PermanentEffects}. */
   export type PermanentEffectInfo = {
     name: string;
     effectInfo: Partial<InbuiltEffectInfo> & {
@@ -261,6 +287,7 @@ export namespace UIUnited {
       displayName?: string;
     };
   };
+  /** Reconciles a player's active permanent effects as the collection changes. */
   export const PermanentEffects = new ElementArray<PermanentEffectInfo>(
     function (myId, els, prevEls) {
       for (const prevEffect of prevEls ?? []) {
@@ -275,6 +302,7 @@ export namespace UIUnited {
       return !els.some((a) => a.name === el.name) ? el : EA_FAIL;
     },
   );
+  /** Player-specific chat channel list. */
   export const ChatChannels = new ElementArray<{
     channelName: string;
     elementContent: string | CustomTextStyling;
@@ -283,6 +311,7 @@ export namespace UIUnited {
     api.setClientOption(myId, "chatChannels", el);
   }, "ChatChannels");
 
+  /** Initializes all registered element collections for a player. */
   export const onPlayerJoin = (myId: string) => {
     dirtTracker[myId] = new Set();
     for (const a of eas) {
@@ -290,6 +319,7 @@ export namespace UIUnited {
     }
   };
 
+  /** Releases all collection state for a player. */
   export const onPlayerLeave = (myId: string) => {
     delete dirtTracker[myId];
     for (const a of eas) {
@@ -297,6 +327,7 @@ export namespace UIUnited {
     }
   };
 
+  /** Flushes dirty collections for players currently in the game. */
   export const tick = () => {
     for (const myId of api.getPlayerIds()) {
       if (!(myId in dirtTracker)) continue;
