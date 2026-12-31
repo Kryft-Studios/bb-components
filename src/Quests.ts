@@ -9,6 +9,7 @@ import mitt from "mitt";
 import { ShopItem } from "bloxd-types";
 import { JICTreeCheck } from "./JustInCase";
 import { zDatabase } from "./Database";
+import { CallbackRegistry } from "./CallbackRegistry";
 
 /**
  * Quest definitions, tracking, heartbeat processing, and player-facing UI.
@@ -860,5 +861,10 @@ export namespace QuestFramework {
     userInput: string,
   ) {
     QuestUI.onPlayerBoughtShopItem(myId, cat, key, item, userInput);
+  }
+  export function plug(cr: CallbackRegistry) {
+    cr.add("onPlayerBoughtShopItem", onPlayerBoughtShopItem);
+    cr.add("onPlayerJoin", onPlayerJoin, [UIUnited.onPlayerJoin]);
+    cr.add("onPlayerLeave", onPlayerLeave);
   }
 }

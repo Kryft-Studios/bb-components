@@ -7,6 +7,7 @@ import { CustomButtonType } from "bloxd-types";
 import { InbuiltEffectInfo } from "bloxd-types";
 import { _TypeOf } from "bloxd-types";
 import { TextWithDisplayOptions } from "bloxd-types";
+import { CallbackRegistry } from "./CallbackRegistry";
 
 /**
  * Manages per-player collections and batches changes into Bloxd client options.
@@ -161,7 +162,7 @@ export namespace UIUnited {
       if (this.checkNAvail(myId, "append")) return;
       const el = this.zGetEl(myId, element);
       if (el === EA_FAIL) return;
-            if (id in this.zIdMap) {
+      if (id in this.zIdMap) {
         Logger.warn(
           `At @kryft/bb-components.UIUnited.ElementArray.insertAtInd: ID "${id}" already exists.`,
         );
@@ -174,17 +175,17 @@ export namespace UIUnited {
     /** Replaces an element by ID, appending it if the ID is new. */
     set(myId: string, id: string, element: Element) {
       if (this.checkNAvail(myId, "set")) return;
-    
+
       const ind = this.zIdMap[myId][id];
-    
+
       if (ind === undefined) {
         this.append(myId, id, element);
         return;
       }
-    
+
       const el = this.zGetEl(myId, element);
       if (el === EA_FAIL) return;
-    
+
       this.zData[myId][ind] = el;
       this.dirty(myId);
     }
@@ -197,73 +198,121 @@ export namespace UIUnited {
       return this.zData[myId][this.zIdMap[myId][id]];
     }
   }
- /** Element forms accepted by text-oriented collections. */
- export type CTSElement = CustomTextStyling[number] | string | CustomTextStyling | string[] | TextWithDisplayOptions
+  /** Element forms accepted by text-oriented collections. */
+  export type CTSElement =
+    | CustomTextStyling[number]
+    | string
+    | CustomTextStyling
+    | string[]
+    | TextWithDisplayOptions;
   function zNormaliseElement(myId: string, els: CTSElement): CustomTextStyling {
-      if (typeof els === "string") {
-        return [els];
+    if (typeof els === "string") {
+      return [els];
+    } else {
+      // IS AN OBJ
+      if (Array.isArray(els)) {
+        return els;
+      } else if ("content" in els) {
+        return typeof els.content === "string" ? [els.content] : els.content;
       } else {
-        // IS AN OBJ
-        if (Array.isArray(els)) {
-          return els;
-        } else if ("content" in els) {
-          return typeof els.content === "string" ? [els.content] : els.content;
-        } else {
-          return [els]
-        }
+        return [els];
       }
     }
-  function zCTSJoiner(setter: (myId: string, text: CustomTextStyling | TextWithDisplayOptions) => void, seperator = "\n") {
+  }
+  function zCTSJoiner(
+    setter: (
+      myId: string,
+      text: CustomTextStyling | TextWithDisplayOptions,
+    ) => void,
+    seperator = "\n",
+  ) {
     return function (myId: string, els: CTSElement[]) {
-      if (els.length === 1 && typeof els[0] === "object" && !Array.isArray(els[0]) && "content" in els[0]) {
+      if (
+        els.length === 1 &&
+        typeof els[0] === "object" &&
+        !Array.isArray(els[0]) &&
+        "content" in els[0]
+      ) {
         setter(myId, els[0]);
         return;
       }
-      const result = els.flatMap(a=> [...zNormaliseElement(myId, a), seperator])
-      result.pop()
+      const result = els.flatMap((a) => [
+        ...zNormaliseElement(myId, a),
+        seperator,
+      ]);
+      result.pop();
       setter(myId, result);
-    }
+    };
   }
   /** Batched text collection rendered in the upper middle of the HUD. */
-  export const MiddleTextUpper = new ElementArray<
-    CTSElement
-  >(zCTSJoiner(function(myId: string, cts: CustomTextStyling | string | TextWithDisplayOptions){
-    api.setClientOption(myId, "middleTextUpper", cts)
-  }), "MiddleTextUpper");
+  export const MiddleTextUpper = new ElementArray<CTSElement>(
+    zCTSJoiner(function (
+      myId: string,
+      cts: CustomTextStyling | string | TextWithDisplayOptions,
+    ) {
+      api.setClientOption(myId, "middleTextUpper", cts);
+    }),
+    "MiddleTextUpper",
+  );
   /** Batched text collection rendered in the lower middle of the HUD. */
-  export const MiddleTextLower = new ElementArray<
-    CTSElement
-  >(zCTSJoiner(function(myId: string, cts: CustomTextStyling | string | TextWithDisplayOptions){
-    api.setClientOption(myId, "middleTextLower", cts)
-  }), "MiddleTextLower");
+  export const MiddleTextLower = new ElementArray<CTSElement>(
+    zCTSJoiner(function (
+      myId: string,
+      cts: CustomTextStyling | string | TextWithDisplayOptions,
+    ) {
+      api.setClientOption(myId, "middleTextLower", cts);
+    }),
+    "MiddleTextLower",
+  );
   /** Batched text collection rendered at the top middle of the HUD. */
-  export const MiddleTextTop = new ElementArray<
-    CTSElement
-  >(zCTSJoiner(function(myId: string, cts: CustomTextStyling | string | TextWithDisplayOptions){
-    api.setClientOption(myId, "middleTextTop", cts)
-  }), "MiddleTextTop");
+  export const MiddleTextTop = new ElementArray<CTSElement>(
+    zCTSJoiner(function (
+      myId: string,
+      cts: CustomTextStyling | string | TextWithDisplayOptions,
+    ) {
+      api.setClientOption(myId, "middleTextTop", cts);
+    }),
+    "MiddleTextTop",
+  );
   /** Batched text collection rendered by the crosshair. */
-  export const CrosshairText = new ElementArray<
-    CTSElement
-  >(zCTSJoiner(function(myId: string, cts: CustomTextStyling | string | TextWithDisplayOptions){
-    const content = typeof cts === "object" && "content" in cts ? cts.content : cts;
-    api.setClientOption(myId, "crosshairText", content)
-  }), "CrosshairText");
+  export const CrosshairText = new ElementArray<CTSElement>(
+    zCTSJoiner(function (
+      myId: string,
+      cts: CustomTextStyling | string | TextWithDisplayOptions,
+    ) {
+      const content =
+        typeof cts === "object" && "content" in cts ? cts.content : cts;
+      api.setClientOption(myId, "crosshairText", content);
+    }),
+    "CrosshairText",
+  );
   /** Batched rich text collection rendered in the right information area. */
-  export const RightInfoText = new ElementArray<
-    CTSElement
-  >(zCTSJoiner(function(myId: string, cts: CustomTextStyling | string | TextWithDisplayOptions){
-    const content = typeof cts === "object" && "content" in cts ? cts.content : cts;
-    api.setClientOption(myId, "RightInfoText", content)
-  }), "RightInfoText");
+  export const RightInfoText = new ElementArray<CTSElement>(
+    zCTSJoiner(function (
+      myId: string,
+      cts: CustomTextStyling | string | TextWithDisplayOptions,
+    ) {
+      const content =
+        typeof cts === "object" && "content" in cts ? cts.content : cts;
+      api.setClientOption(myId, "RightInfoText", content);
+    }),
+    "RightInfoText",
+  );
   /** Batched speaker-name text shown in Bloxd's dialogue panel. */
-  export const DialogueText = new ElementArray<
-    CTSElement
-  >(zCTSJoiner(function(myId: string, cts: CustomTextStyling | string | TextWithDisplayOptions){
-    if(typeof cts !== "string" && "content" in cts) cts = cts.content;
-    if(typeof cts !== "string" && cts.length<=0){ api.setClientOption(myId, "dialogue", null); return }
-    api.setClientOption(myId, "dialogue", {speakerName: cts, line: ""})
-  }), "DialogueText");
+  export const DialogueText = new ElementArray<CTSElement>(
+    zCTSJoiner(function (
+      myId: string,
+      cts: CustomTextStyling | string | TextWithDisplayOptions,
+    ) {
+      if (typeof cts !== "string" && "content" in cts) cts = cts.content;
+      if (typeof cts !== "string" && cts.length <= 0) {
+        api.setClientOption(myId, "dialogue", null);
+        return;
+      }
+      api.setClientOption(myId, "dialogue", { speakerName: cts, line: "" });
+    }),
+    "DialogueText",
+  );
   /** Batched header chips displayed in the HUD header. */
   export const HeaderChips = new ElementArray<HeaderChip>(function (myId, els) {
     api.setClientOption(myId, "headerChips", els);
@@ -337,4 +386,10 @@ export namespace UIUnited {
       dirtTracker[myId].clear();
     }
   };
+
+  export function plug(cr: CallbackRegistry) {
+    cr.add("onPlayerJoin", onPlayerJoin);
+    cr.add("onPlayerLeave", onPlayerLeave);
+    cr.add("tick", tick);
+  }
 }

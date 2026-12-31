@@ -6,6 +6,7 @@ import {
 import { Logger } from "./Logger";
 import { UIUnited } from "./UIUnited";
 import { JICTreeCheck } from "./JustInCase";
+import { CallbackRegistry } from "./CallbackRegistry";
 
 /**
  * Queues and renders per-player dialogue sequences.
@@ -414,7 +415,6 @@ export namespace DialogueFramework {
 
   /** Initializes dialogue and UI state for a joining player. */
   export function onPlayerJoin(myId: string) {
-    UIUnited.onPlayerJoin(myId);
     zQueue[myId] = { processors: [] };
   }
 
@@ -643,7 +643,9 @@ export namespace DialogueFramework {
 
   function zBeginCurrentDialogue(myId: string) {
     if (!JICTreeCheck("Dialogue player queue", zQueue, myId)) return;
-    if (!JICTreeCheck("Dialogue queue sequence", zQueue, myId, "processors", 0)) {
+    if (
+      !JICTreeCheck("Dialogue queue sequence", zQueue, myId, "processors", 0)
+    ) {
       return;
     }
     const sequence = zQueue[myId]?.processors[0];
@@ -732,7 +734,15 @@ export namespace DialogueFramework {
 
   function zInsertFollowUps(myId: string, followUps: Dialogue[]) {
     if (!JICTreeCheck("Dialogue follow-up queue", zQueue, myId)) return;
-    if (!JICTreeCheck("Dialogue follow-up sequence", zQueue, myId, "processors", 0)) {
+    if (
+      !JICTreeCheck(
+        "Dialogue follow-up sequence",
+        zQueue,
+        myId,
+        "processors",
+        0,
+      )
+    ) {
       return;
     }
     const sequence = zQueue[myId]?.processors[0];
@@ -742,7 +752,8 @@ export namespace DialogueFramework {
 
   function zEndSequence(myId: string) {
     if (!JICTreeCheck("Dialogue sequence queue", zQueue, myId)) return;
-    if (!JICTreeCheck("Dialogue sequence", zQueue, myId, "processors", 0)) return;
+    if (!JICTreeCheck("Dialogue sequence", zQueue, myId, "processors", 0))
+      return;
     const sequence = zQueue[myId]?.processors[0];
     if (!sequence) return;
     zRunCallback(() => sequence.onEnd?.(myId));
@@ -1122,6 +1133,14 @@ export namespace DialogueFramework {
       zTickTypewriter(myId);
       zBeginCurrentDialogue(myId);
     }
+  }
+  export function plug(cr: CallbackRegistry) {
+    cr.add("onPlayerJoin", onPlayerJoin, [UIUnited.onPlayerJoin]);
+    cr.add("onPlayerLeave", onPlayerLeave, [UIUnited.onPlayerLeave]);
+    cr.add("tick", tick);
+    cr.add("onPlayerClick", onPlayerClick);
+    cr.add("onPlayerPressedButton", onPlayerPressedButton);
+    cr.add("onPlayerChat", onPlayerChat);
   }
 
   export const zTypewriter_legacy = zTypewriter;

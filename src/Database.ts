@@ -1,4 +1,5 @@
 
+import { CallbackRegistry } from "./CallbackRegistry";
 import { Codec, CodecFramework } from "./Codec";
 import { JICTreeCheck } from "./JustInCase";
 
@@ -235,11 +236,6 @@ export namespace zDatabase {
       delete zSlotsUsed[myId];
     };
 
-    /** Bloxd chest-open hook; prevents opening the storage chest. */
-    export const onPlayerAttemptOpenChest = (myId: string) => {
-      return "preventOpen";
-    };
-
     /** Loads the player's chest data into the in-memory cache. */
     export const onPlayerJoin = (myId: string) => {
       const loaded = JSONEncoder.loadSlots((slot) => {
@@ -267,5 +263,9 @@ This might be because your zDatabase is getting full (maximum approximately 66,5
         );
       }
     };
+    export function plug(cr: CallbackRegistry){
+      cr.add("onPlayerJoin", onPlayerJoin)
+      cr.add("onPlayerLeave", onPlayerLeave);
+    }
   }
 }

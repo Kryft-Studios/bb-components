@@ -1,4 +1,5 @@
 
+import { CallbackRegistry } from "./CallbackRegistry";
 import { Logger } from "./Logger";
 
 /**
@@ -250,5 +251,8 @@ export namespace BWF {
   /** Returns the number of currently registered workers. */
   export function getWorkerCount(): number {
     return workers.size;
+  }
+  export function plug(cr: CallbackRegistry){
+    cr.add("tick", tick)
   }
 }
