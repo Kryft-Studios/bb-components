@@ -3,7 +3,7 @@
     "target": "ES2022",
     "module": "ESNext",
     "moduleResolution": "Bundler",
-    "lib": [],
+    "lib": ["ES2015.Reflect"],
     "strict": false,
     "noEmit": true,
     "skipLibCheck": true,
